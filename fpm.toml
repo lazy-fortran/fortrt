@@ -10,7 +10,8 @@ auto-tests = true
 
 [fortran]
 implicit-typing = false
-implicit-external = false
+# ffc cannot translate interface blocks yet, so fortrt_stop has none.
+implicit-external = true
 source-form = "free"
 
 [[executable]]
