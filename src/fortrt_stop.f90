@@ -5,11 +5,16 @@ module fortrt_stop
   private
   public :: fail
 
+  interface
+    subroutine put_error_byte(byte)
+      integer, intent(in) :: byte
+    end subroutine put_error_byte
+  end interface
+
 contains
 
   subroutine fail(message)
     character(len=*), intent(in) :: message
-    external :: put_error_byte
     integer :: i
     do i = 1, len(message)
       call put_error_byte(ichar(message(i:i)))
