@@ -27,6 +27,7 @@ Fortran programs          C programs translated by ffc
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
 | [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
 | [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
+| [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it |
 
 Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, all bit patterns drawn equally:
 
@@ -66,7 +67,8 @@ Each part first works and is then made fast.
 1. Text of numbers and strings: done. `fortstd_number` passes on the module for numbers.
 2. Memory in Fortran for the Fortran mode of ffc.
 3. Formats, files and units.
-4. The C interface, which replaces the library in C inside ffc file by file.
+4. The C interface in Fortran. It replaces the files in `c/` one by one: first `text.c`, `memory.c` and `sort.c`, then the numbers, last files and `printf`.
+   ffc first has to put C and Fortran modules into one program. Done when `c/` holds headers and variable arguments only, and GCC built with it is unchanged.
 5. Adapters for gfortran, Flang and LFortran.
 6. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
    [fortsym](https://github.com/lazy-fortran/fortsym), where a measurement shows a gain: search in texts, groups of digits, `matmul`, sums.
