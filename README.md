@@ -26,9 +26,11 @@ Fortran programs          C programs translated by ffc
 - `src/` works on memory of the caller, without state, input, output or C library. State exists only in units, memory and `stop`.
 - System functions stand in one small module for each system.
 - `c/` is a thin interface to the same code, for programs without another C library.
-- All logic is in Fortran. Functions of C and UNIX are called and offered through `bind(C)` without a C file. C remains for what exists only in
-  its headers (`errno`, the layout of `struct stat`), for functions with a variable number of arguments, and where Fortran would be much more
-  cumbersome. Assembly remains for `setjmp` and `longjmp`.
+- All logic is in Fortran. Functions of C and UNIX are called and offered through `bind(C)`, and `src/` and `system/` contain no C. C remains in
+  `c/` for the headers and for the few functions with a variable number of arguments, such as `printf`, which only pass their arguments on.
+  Assembly remains for `setjmp` and `longjmp`.
+- What exists for several types or kinds is written once as a [fortplate](https://github.com/lazy-fortran/fortplate) template. The expanded files are
+  committed, so building needs no extra tool.
 - Interfaces of vendor libraries are taken from public sources, documentation and our own translated programs. No code is copied from them, and
   binaries are not disassembled. There are no adapters for ifx and the classic nvfortran: their programs call the modules.
 - Every result is correctly rounded, and speed is measured against the vendor libraries.
