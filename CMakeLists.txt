@@ -7,7 +7,9 @@ option(FORTRT_BUILD_TESTS "Build fortrt tests" ${PROJECT_IS_TOP_LEVEL})
 option(FORTRT_INSTALL "Install fortrt and its package files" ${PROJECT_IS_TOP_LEVEL})
 
 file(GLOB FORTRT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.f90")
-add_library(fortrt ${FORTRT_SOURCES})
+# An archive also with BUILD_SHARED_LIBS: fortrt_stop calls put_error_byte, which
+# only ffc supplies, and a shared library would need it.
+add_library(fortrt STATIC ${FORTRT_SOURCES})
 add_library(fortrt::fortrt ALIAS fortrt)
 set_target_properties(fortrt PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules"
