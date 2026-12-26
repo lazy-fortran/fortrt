@@ -68,3 +68,5 @@ Each part first works and is then made fast.
 3. Formats, files and units.
 4. The C interface, which replaces the library in C inside ffc file by file.
 5. Adapters for gfortran, Flang and LFortran.
+6. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
+   [fortsym](https://github.com/lazy-fortran/fortsym), where a measurement shows a gain: search in texts, groups of digits, `matmul`, sums.
