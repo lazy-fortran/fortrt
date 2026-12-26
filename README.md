@@ -2,7 +2,7 @@
 
 Runtime library for Fortran compilers, written in Fortran, under the MIT license. It contains what a translated Fortran program needs
 and the language itself does not translate to machine instructions: text of numbers, operations on strings, formats, files and units,
-memory, `stop`, `matmul`. Nothing is implemented yet.
+memory, `stop`, `matmul`.
 
 ```text
 Fortran programs          C programs translated by ffc
@@ -19,6 +19,30 @@ Fortran programs          C programs translated by ffc
 - [ffc](https://github.com/lazy-fortran/ffc) uses it as its runtime library. ffc itself needs only FortFront to be built, so there is no circle.
 - [fortstd](https://github.com/lazy-fortran/fortstd) and other programs call its modules directly, with every compiler.
 - Adapters replace functions of the vendor library in programs translated by gfortran, Flang and LFortran.
+
+## Content
+
+| Module | Content |
+|---|---|
+| [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
+| [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
+| [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
+
+Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, all bit patterns drawn equally:
+
+| | fortrt | gfortran's library |
+|---|---|---|
+| to text | 75 ns | 830 ns |
+| from text | 40 ns | 530 ns |
+
+## Test
+
+```sh
+fpm test && fpm test --profile release
+```
+
+Numbers are compared with `strtod` of the C library and with the formatted output of the compiler, texts with the operations of the compiler. Both profiles matter: an
+optimising compiler may use that integers never overflow.
 
 ## Rules
 
@@ -37,8 +61,10 @@ Fortran programs          C programs translated by ffc
 
 ## Order
 
-1. Text of numbers, from `fortstd_number`, which then passes on this module.
-2. Strings, memory and `stop` for the Fortran mode of ffc.
+Each part first works and is then made fast.
+
+1. Text of numbers and strings: done. `fortstd_number` passes on the module for numbers.
+2. Memory in Fortran for the Fortran mode of ffc.
 3. Formats, files and units.
 4. The C interface, which replaces the library in C inside ffc file by file.
 5. Adapters for gfortran, Flang and LFortran.
