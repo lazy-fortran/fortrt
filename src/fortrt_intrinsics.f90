@@ -4,7 +4,8 @@ module fortrt_intrinsics
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
+  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, &
+            adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
 
 contains
 
