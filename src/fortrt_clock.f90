@@ -6,7 +6,8 @@ module fortrt_clock
   use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
   implicit none
   private
-  public :: nanoseconds, real_time, cpu_time_r8, system_clock_i4, system_clock_i8, system_clock_r8, date_and_time_any
+  public :: nanoseconds, real_time, cpu_time_r8, system_clock_i4, system_clock_i8, system_clock_r8, date_and_time_any, &
+            split_time, find_offset, fill_numbers
 
   integer, parameter :: real_time = 0, steady_time = 1, used_time = 2          !! clocks of Linux
   integer(int64), parameter :: second = 1000000000
@@ -54,37 +55,56 @@ contains
   subroutine date_and_time_any(date, time, zone, values)
     character(len=*), intent(out), optional :: date, time, zone
     type(fortrt_box), intent(in), optional :: values
-    integer(int64) :: now, seconds, days, era, day_of_era, year_of_era, day_of_year, month, day, year, offset, v(8)
-    integer(int64), target :: number
-    integer :: i
+    integer(int64) :: now, offset, t(8), v(8)
     character(len=1) :: sign
     now = nanoseconds(real_time)
     call find_offset(now/second, offset)
-    seconds = now/second + offset
-    days = seconds/86400 + 719468                    ! since 1 March of the year 0
-    seconds = modulo(seconds, 86400_int64)
-    era = days/146097
-    day_of_era = modulo(days, 146097_int64)
-    year_of_era = (day_of_era - day_of_era/1460 + day_of_era/36524 - day_of_era/146096)/365
-    day_of_year = day_of_era - (365*year_of_era + year_of_era/4 - year_of_era/100)
-    month = (5*day_of_year + 2)/153
-    day = day_of_year - (153*month + 2)/5 + 1
-    month = month + merge(3, -9, month < 10)
-    year = year_of_era + 400*era + merge(1, 0, month <= 2)
-    v = [year, month, day, offset/60, seconds/3600, modulo(seconds/60, 60_int64), modulo(seconds, 60_int64), &
-         modulo(now, second)/1000000]
+    call split_time(now/second + offset, t)
+    v = [t(6), t(5), t(4), offset/60, t(3), t(2), t(1), modulo(now, second)/1000000]
     if (present(date)) date = digits(v(1), 4)//digits(v(2), 2)//digits(v(3), 2)
     if (present(time)) time = digits(v(5), 2)//digits(v(6), 2)//digits(v(7), 2)//'.'//digits(v(8), 3)
     sign = '+'
     if (offset < 0) sign = '-'
     if (present(zone)) zone = sign//digits(abs(v(4))/60, 2)//digits(modulo(abs(v(4)), 60_int64), 2)
-    if (.not. present(values)) return
-    do i = 1, int(min(values%dimension(extent, 1), 8_int64))     ! the first bytes of a number are the lowest ones
-      number = v(i)
-      call copy_bytes(values%address + (i - 1)*values%dimension(stride, 1), transfer(c_loc(number), 0_int64), &
-                      min(values%length, 8_int64))
-    end do
+    if (present(values)) call fill_numbers(values, v)
   end subroutine date_and_time_any
+
+  !> Seconds since 1970 as second, minute, hour, day, month, year, day of the week from Sunday = 0 and day of the
+  !> year from 0
+  pure subroutine split_time(time, t)
+    integer(int64), intent(in) :: time
+    integer(int64), intent(out) :: t(8)
+    integer(int64) :: seconds, days, era, day_of_era, year_of_era, day_of_year, month, leap
+    days = (time - modulo(time, 86400_int64))/86400
+    seconds = modulo(time, 86400_int64)
+    t(1) = modulo(seconds, 60_int64)
+    t(2) = modulo(seconds/60, 60_int64)
+    t(3) = seconds/3600
+    t(7) = modulo(days + 4, 7_int64)
+    days = days + 719468                             ! since 1 March of the year 0
+    era = (days - modulo(days, 146097_int64))/146097
+    day_of_era = modulo(days, 146097_int64)
+    year_of_era = (day_of_era - day_of_era/1460 + day_of_era/36524 - day_of_era/146096)/365
+    day_of_year = day_of_era - (365*year_of_era + year_of_era/4 - year_of_era/100)
+    month = (5*day_of_year + 2)/153
+    t(4) = day_of_year - (153*month + 2)/5 + 1
+    t(5) = month + merge(3, -9, month < 10)
+    t(6) = year_of_era + 400*era + merge(1, 0, t(5) <= 2)
+    leap = merge(1, 0, modulo(t(6), 4_int64) == 0 .and. (modulo(t(6), 100_int64) /= 0 .or. modulo(t(6), 400_int64) == 0))
+    t(8) = merge(day_of_year - 306, day_of_year + 59 + leap, t(5) <= 2)
+  end subroutine split_time
+
+  subroutine fill_numbers(box, numbers)              ! an array of integers of any kind. The first bytes are the lowest ones
+    type(fortrt_box), intent(in) :: box
+    integer(int64), intent(in) :: numbers(:)
+    integer(int64), target :: number
+    integer :: i
+    do i = 1, int(min(box%dimension(extent, 1), size(numbers, kind=int64)))
+      number = numbers(i)
+      call copy_bytes(box%address + (i - 1)*box%dimension(stride, 1), transfer(c_loc(number), 0_int64), &
+                      min(box%length, 8_int64))
+    end do
+  end subroutine fill_numbers
 
   pure function digits(number, count) result(text)
     integer(int64), intent(in) :: number
