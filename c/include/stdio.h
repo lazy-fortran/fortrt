@@ -2,6 +2,7 @@
 #define STDIO_H
 #include <stddef.h>
 #include <stdarg.h>
+#include <sys/types.h>
 typedef struct __stream FILE;
 typedef long fpos_t;
 extern FILE *stdin, *stdout, *stderr;
@@ -46,6 +47,17 @@ int setvbuf(FILE *stream, char *buffer, int mode, size_t bytes);
 int remove(const char *name);
 int rename(const char *old, const char *new);
 void perror(const char *text);
+FILE *popen(const char *command, const char *mode);
+int pclose(FILE *stream);
+ssize_t getline(char **line, size_t *room, FILE *stream);
+ssize_t getdelim(char **line, size_t *room, int end, FILE *stream);
+int fseeko(FILE *stream, off_t place, int origin);
+off_t ftello(FILE *stream);
+void setlinebuf(FILE *stream);
+#define getc_unlocked getc
+#define putc_unlocked putc
+#define flockfile(stream) ((void)0)
+#define funlockfile(stream) ((void)0)
 int printf(const char *format, ...);
 int fprintf(FILE *stream, const char *format, ...);
 int sprintf(char *to, const char *format, ...);

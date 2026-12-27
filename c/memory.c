@@ -4,9 +4,10 @@
 #include <string.h>
 #include "files.h"
 
-#define PART (1L << 20)
+#define LEAST_PART (1L << 20)       /* asked of the system at once, later an eighth of what the program has */
 static void **free_list[128];
 static char *next, *end;
+static size_t total;
 
 static int size_class(size_t bytes)              /* 2 classes for each power of two from 32 */
 {
@@ -36,9 +37,11 @@ void *malloc(size_t bytes)
     return piece;
   }
   if (size > (size_t)(end - next)) {
-    size_t part = size > PART ? size : PART;
+    size_t usual = total / 8 > LEAST_PART ? total / 8 / 4096 * 4096 : LEAST_PART;
+    size_t part = size > usual ? size : usual;
     char *new = _ffc_get_memory(part);
-    if (size > PART) {
+    total += part;
+    if (size > usual) {
       *(long *)new = class;
       return new + 16;
     }
