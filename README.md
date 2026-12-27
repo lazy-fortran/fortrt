@@ -27,7 +27,7 @@ Fortran programs          C programs translated by ffc
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
 | [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
 | [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
-| [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it |
+| [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it. [c/linux](c/linux) instead of `start.c` and `files.c` uses files, processes, signals and the terminal of Linux, for programs in the Linux layer of FortOS |
 
 Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, all bit patterns drawn equally:
 

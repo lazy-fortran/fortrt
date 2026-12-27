@@ -7,5 +7,29 @@
 #define O_EXCL 0200
 #define O_TRUNC 01000
 #define O_APPEND 02000
+#define O_NOCTTY 0400
+#define O_NONBLOCK 04000
+#define O_DIRECTORY 0200000
+#define O_NOFOLLOW 0400000
+#define O_CLOEXEC 02000000
+#define O_ACCMODE 3
+#define AT_FDCWD (-100)
+#define F_DUPFD 0
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define F_GETLK 5
+#define F_SETLK 6
+#define F_SETLKW 7
+#define F_DUPFD_CLOEXEC 1030
+#define FD_CLOEXEC 1
+#define F_RDLCK 0
+#define F_WRLCK 1
+#define F_UNLCK 2
+#include <sys/types.h>
+struct flock { short l_type, l_whence; off_t l_start, l_len; pid_t l_pid; };
 int open(const char *name, int way, ...);
+int creat(const char *name, mode_t mode);
+int fcntl(int number, int command, ...);
 #endif
