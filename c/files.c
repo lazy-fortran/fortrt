@@ -497,6 +497,8 @@ int stat(const char *name, struct stat *result)
   return -1;
 }
 
+int lstat(const char *name, struct stat *result) { return stat(name, result); }  /* an archive has no links */
+
 int fstat(int number, struct stat *result) { return describe(streams[number].file, result); }
 
 int access(const char *name, int rights)
