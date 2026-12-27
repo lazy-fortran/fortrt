@@ -1,0 +1,412 @@
+program test_elementary
+    !! Against MPFR 4.2 with 53 or 24 bits of precision and the exponents of the format. Most arguments are the ones among
+    !! 60,000 random ones with the result closest to the middle of two numbers, where the smallest error shows.
+    !! Bits in hexadecimal: argument, second argument of the power, result.
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_positive_inf, ieee_quiet_nan, ieee_value
+    use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+    use fortrt_elementary, only: cos_r4, cos_r8, exp_r4, exp_r8, log_r4, log_r8, power_r4_r4, power_r8_r8, sin_r4, sin_r8
+    implicit none
+    integer :: failures = 0
+
+    call test_special_values()
+    call test_special_powers()
+    call test_exp()
+    call test_log()
+    call test_sin()
+    call test_cos()
+    call test_power()
+    if (failures > 0) error stop 'elementary functions: failed'
+    print '(a)', 'elementary functions: passed'
+
+contains
+
+    subroutine check_4(name, numbers)
+        character(len=*), intent(in) :: name, numbers
+        integer(int32) :: bits(3)
+        real(real32) :: x, y, z
+        read (numbers, '(3(z8,1x))') bits
+        x = transfer(bits(1), x)
+        y = transfer(bits(2), y)
+        select case (name)
+        case ('exp')
+            z = exp_r4(x)
+        case ('log')
+            z = log_r4(x)
+        case ('sin')
+            z = sin_r4(x)
+        case ('cos')
+            z = cos_r4(x)
+        case ('power')
+            z = power_r4_r4(x, y)
+        end select
+        if (transfer(z, bits(1)) == bits(3)) return
+        failures = failures + 1
+        print '(4a,z8.8)', name, ' real32: ', numbers, ' but ', z
+    end subroutine check_4
+
+    subroutine check_8(name, numbers)
+        character(len=*), intent(in) :: name, numbers
+        integer(int64) :: bits(3)
+        real(real64) :: x, y, z
+        read (numbers, '(3(z16,1x))') bits
+        x = transfer(bits(1), x)
+        y = transfer(bits(2), y)
+        select case (name)
+        case ('exp')
+            z = exp_r8(x)
+        case ('log')
+            z = log_r8(x)
+        case ('sin')
+            z = sin_r8(x)
+        case ('cos')
+            z = cos_r8(x)
+        case ('power')
+            z = power_r8_r8(x, y)
+        end select
+        if (transfer(z, bits(1)) == bits(3)) return
+        failures = failures + 1
+        print '(4a,z16.16)', name, ' real64: ', numbers, ' but ', z
+    end subroutine check_8
+
+    !> The same number with the same sign, or both NaN
+    subroutine expect(name, value, expected)
+        character(len=*), intent(in) :: name
+        real(real64), intent(in) :: value, expected
+        if (ieee_is_nan(expected)) then
+            if (ieee_is_nan(value)) return
+        else if (value == expected .and. sign(1.0_real64, value) == sign(1.0_real64, expected)) then
+            return
+        end if
+        failures = failures + 1
+        print '(a,2(1x,es24.16))', name, value, expected
+    end subroutine expect
+
+    !> Numbers of real32 as well
+    subroutine expect_both(name, x, expected)
+        character(len=*), intent(in) :: name
+        real(real64), intent(in) :: x, expected
+        real(real32) :: x4
+        real(real64) :: z, z4
+        x4 = real(x, real32)
+        select case (name)
+        case ('exp')
+            z = exp_r8(x)
+            z4 = exp_r4(x4)
+        case ('log')
+            z = log_r8(x)
+            z4 = log_r4(x4)
+        case ('sin')
+            z = sin_r8(x)
+            z4 = sin_r4(x4)
+        case default
+            z = cos_r8(x)
+            z4 = cos_r4(x4)
+        end select
+        call expect(name//' real64', z, expected)
+        call expect(name//' real32', z4, expected)
+    end subroutine expect_both
+
+    subroutine expect_power(x, y, expected)
+        real(real64), intent(in) :: x, y, expected
+        character(len=60) :: name
+        write (name, '(a,2(1x,g0))') 'power', x, y
+        call expect(trim(name)//' real64', power_r8_r8(x, y), expected)
+        call expect(trim(name)//' real32', real(power_r4_r4(real(x, real32), real(y, real32)), real64), expected)
+    end subroutine expect_power
+
+    subroutine test_special_values()
+        real(real64) :: inf, nan, zero, minus_zero
+        inf = ieee_value(inf, ieee_positive_inf)
+        nan = ieee_value(nan, ieee_quiet_nan)
+        zero = 0
+        minus_zero = -zero
+        call expect_both('exp', zero, 1.0_real64)
+        call expect_both('exp', minus_zero, 1.0_real64)
+        call expect_both('exp', 1000.0_real64, inf)
+        call expect_both('exp', -1000.0_real64, zero)
+        call expect_both('exp', inf, inf)
+        call expect_both('exp', -inf, zero)
+        call expect_both('exp', nan, nan)
+        call expect_both('log', 1.0_real64, zero)
+        call expect_both('log', zero, -inf)
+        call expect_both('log', minus_zero, -inf)
+        call expect_both('log', -1.0_real64, nan)
+        call expect_both('log', -inf, nan)
+        call expect_both('log', inf, inf)
+        call expect_both('log', nan, nan)
+        call expect_both('sin', zero, zero)
+        call expect_both('sin', minus_zero, minus_zero)
+        call expect_both('sin', 2.0_real64**(-140), 2.0_real64**(-140))
+        call expect_both('sin', inf, nan)
+        call expect_both('sin', nan, nan)
+        call expect_both('cos', minus_zero, 1.0_real64)
+        call expect_both('cos', 2.0_real64**(-140), 1.0_real64)
+        call expect_both('cos', -inf, nan)
+        call expect_both('cos', nan, nan)
+    end subroutine test_special_values
+
+    !> IEEE 754-2019, 9.2.1
+    subroutine test_special_powers()
+        real(real64) :: inf, nan, zero, minus_zero
+        inf = ieee_value(inf, ieee_positive_inf)
+        nan = ieee_value(nan, ieee_quiet_nan)
+        zero = 0
+        minus_zero = -zero
+        call expect_power(nan, zero, 1.0_real64)
+        call expect_power(1.0_real64, nan, 1.0_real64)
+        call expect_power(nan, 1.0_real64, nan)
+        call expect_power(2.0_real64, nan, nan)
+        call expect_power(zero, -3.0_real64, inf)
+        call expect_power(minus_zero, -3.0_real64, -inf)
+        call expect_power(minus_zero, -2.0_real64, inf)
+        call expect_power(minus_zero, 3.0_real64, minus_zero)
+        call expect_power(minus_zero, 0.5_real64, zero)
+        call expect_power(zero, -inf, inf)
+        call expect_power(-1.0_real64, inf, 1.0_real64)
+        call expect_power(0.5_real64, inf, zero)
+        call expect_power(0.5_real64, -inf, inf)
+        call expect_power(-2.0_real64, inf, inf)
+        call expect_power(-2.0_real64, -inf, zero)
+        call expect_power(inf, 0.5_real64, inf)
+        call expect_power(inf, -0.5_real64, zero)
+        call expect_power(-inf, 3.0_real64, -inf)
+        call expect_power(-inf, 2.0_real64, inf)
+        call expect_power(-inf, -3.0_real64, minus_zero)
+        call expect_power(-2.0_real64, 0.5_real64, nan)
+        call expect_power(-2.0_real64, 3.0_real64, -8.0_real64)
+        call expect_power(-2.0_real64, -2.0_real64, 0.25_real64)
+        call expect_power(-3.0_real64, 2.0_real64**70, inf)
+        call expect_power(-3.0_real64, 1001.0_real64, -inf)
+        call expect_power(-0.5_real64, 2001.0_real64, minus_zero)
+        call expect_power(2.0_real64, 1024.0_real64, inf)
+        call expect_power(1 + 2.0_real64**(-20), 2.0_real64**(-60), 1.0_real64)
+    end subroutine test_special_powers
+
+    subroutine test_exp()
+        call check_4('exp', 'B5AC5597 00000000 3F7FFFEA')
+        call check_4('exp', '3A56F64B 00000000 3F801AE2')
+        call check_4('exp', 'B69EA2D0 00000000 3F7FFFB1')
+        call check_4('exp', 'B716685B 00000000 3F7FFF6A')
+        call check_4('exp', '39C49BC8 00000000 3F800C4A')
+        call check_4('exp', '394A956E 00000000 3F800655')
+        call check_4('exp', 'C01D87D9 00000000 3DAEB91E')
+        call check_4('exp', 'BA1D2316 00000000 3F7FD8BA')
+        call check_4('exp', '39A7D91F 00000000 3F800A7E')
+        call check_4('exp', '36F7FFC4 00000000 3F80003E')
+        call check_4('exp', 'B731003D 00000000 3F7FFF4F')
+        call check_4('exp', '3C260E58 00000000 3F814DCD')
+        call check_4('exp', 'BD881EB6 00000000 3F6F89C3')
+        call check_4('exp', 'BA948388 00000000 3F7FB5C9')
+        call check_4('exp', 'B852815A 00000000 3F7FFCB6')
+        call check_4('exp', '415B2C03 00000000 49592050')
+        call check_4('exp', '3B08739C 00000000 3F80444C')
+        call check_4('exp', '39939AAE 00000000 3F80093A')
+        call check_4('exp', 'C2CFCCCD 00000000 00000001')
+        call check_4('exp', '42B17217 00000000 7F7FFF84')
+        call check_8('exp', 'C0474261B6D00B58 0000000000000000 3BBD9B3BF5A4C97F')
+        call check_8('exp', '3F6F2D84D56D2761 0000000000000000 3FF00F9E5CFF3AD3')
+        call check_8('exp', 'BF4BBA6A37A01595 0000000000000000 3FEFF912259AC126')
+        call check_8('exp', '3F20355A06D9AD8B 0000000000000000 3FF00081ACDDA917')
+        call check_8('exp', 'C05DAC644E1BB974 0000000000000000 353B1ECA68A23DD0')
+        call check_8('exp', '3F2C3410A259334E 0000000000000000 3FF000E1A6BC0C74')
+        call check_8('exp', '3F3A86E798E397F5 0000000000000000 3FF001A88477C1C2')
+        call check_8('exp', 'C01E1274C20339F7 0000000000000000 3F41CCBC2760CFF7')
+        call check_8('exp', '3F6B25B13EDDD071 0000000000000000 3FF00D989C32760E')
+        call check_8('exp', 'C062193D1F69981E 0000000000000000 32E150ED9DF9AD9F')
+        call check_8('exp', 'BFE2DC2276264549 0000000000000000 3FE1BFE6F92C8622')
+        call check_8('exp', 'BF41207300C4D6D6 0000000000000000 3FEFFBB82C916260')
+        call check_8('exp', '4001E132E91C3E53 0000000000000000 4022B1358A41341A')
+        call check_8('exp', '4038C70D14C42D9F 0000000000000000 422AD7A40E972882')
+        call check_8('exp', '3EC8F7409858ED33 0000000000000000 3FF000031EE860F4')
+        call check_8('exp', 'BEA6BB0808637FA2 0000000000000000 3FEFFFFE944F878D')
+        call check_8('exp', 'C055B2EB5AB8CD9A 0000000000000000 381B7B4D8B50DB3B')
+        call check_8('exp', 'C0357702294F9B97 0000000000000000 3E005DFBBB74C3A2')
+        call check_8('exp', 'C08748CCCCCCCCCD 0000000000000000 0000000000000001')
+        call check_8('exp', '40862E42F837B4A2 0000000000000000 7FEFFFE4F5F637AA')
+    end subroutine test_exp
+
+    subroutine test_log()
+        call check_4('log', '3FB6D8AF 00000000 3EB69669')
+        call check_4('log', '2CE8EA62 00000000 C1CDED76')
+        call check_4('log', '3F7FFC3B 00000000 B87141C7')
+        call check_4('log', '2E2D87D6 00000000 C1BFA589')
+        call check_4('log', '3F7FF44D 00000000 B93B3447')
+        call check_4('log', '443C61B9 00000000 40D3FE13')
+        call check_4('log', '3F800015 00000000 3627FFF2')
+        call check_4('log', '062FEEFA 00000000 C29EC9A7')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '3F7FFFFE 00000000 B4000001')
+        call check_4('log', '00000001 00000000 C2CE8ED0')
+        call check_4('log', '000116C2 00000000 C2B834F2')
+        call check_8('log', '3FF0035140C885E8 0000000000000000 3F4A874651CA815F')
+        call check_8('log', '1532313FACF4EA0E 0000000000000000 C07D9FBF84CF9118')
+        call check_8('log', '3FEFFFF17A68F9E5 0000000000000000 BEDD0B34A349D5EB')
+        call check_8('log', '2DDD231B299F97CC 0000000000000000 C0690D39682545E6')
+        call check_8('log', '3FEF6C6515FAF683 0000000000000000 BF929E6F8A4D1380')
+        call check_8('log', '3FEFE06CDE5902C0 0000000000000000 BF6FA2BFC8AE084B')
+        call check_8('log', '3FEFE0CA114B391C 0000000000000000 BF6F45310E46AA84')
+        call check_8('log', '3FEFE13FEFCAED1A 0000000000000000 BF6ECEE0028D76DE')
+        call check_8('log', '3FEFE7628ED4702E 0000000000000000 BF68A6EDA168D990')
+        call check_8('log', '3FEFECBC3FCC427D 0000000000000000 BF63498F0A6FD68B')
+        call check_8('log', '3FF004F0B235B2B0 0000000000000000 3F53BFBC7B5E45A8')
+        call check_8('log', '3FF00D2811046A41 0000000000000000 3F6A455673671C41')
+        call check_8('log', '3FF00FA2BCD41805 0000000000000000 3F6F363BFBFF1F8B')
+        call check_8('log', '3FF0178421BED1DD 0000000000000000 3F7772EA890524A2')
+        call check_8('log', '3FF017A01EA52310 0000000000000000 3F778EBE7093E1CF')
+        call check_8('log', '3FF019A01B25EAE0 0000000000000000 3F798BABA953D509')
+        call check_8('log', '3FF01B399CDB5844 0000000000000000 3F7B228D600054BA')
+        call check_8('log', '3FF01BBAC207D229 0000000000000000 3F7BA2D63DDE8625')
+        call check_8('log', '0000000000000001 0000000000000000 C0874385446D71C3')
+        call check_8('log', '000012688B70E62B 0000000000000000 C0864E69394D9508')
+    end subroutine test_log
+
+    subroutine test_sin()
+        call check_4('sin', '44A0065E 00000000 BF800000')
+        call check_4('sin', '40B0A2B0 00000000 BF30FAE6')
+        call check_4('sin', '4E23DA33 00000000 3EAA3AC9')
+        call check_4('sin', 'C1A5C999 00000000 BF7454E7')
+        call check_4('sin', '447314AB 00000000 BF800000')
+        call check_4('sin', 'D1B99146 00000000 BEC1A4A9')
+        call check_4('sin', '3E8012C0 00000000 3E7D7BCC')
+        call check_4('sin', 'D320D990 00000000 3F5AD093')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '437CE5F1 00000000 3F800000')
+        call check_4('sin', '4096CBE4 00000000 BF800000')
+        call check_4('sin', '4096CBE4 00000000 BF800000')
+        call check_4('sin', '7F000000 00000000 3F1F9631')
+        call check_8('sin', '40A38FB2DD561019 0000000000000000 3D32792276833141')
+        call check_8('sin', 'C33074C3EDD74A10 0000000000000000 3FE9E8198691D99F')
+        call check_8('sin', '41AEE7433A96522C 0000000000000000 3FE8B1D2BC0ED55A')
+        call check_8('sin', 'C0659BC8BD6F4EC6 0000000000000000 3FB4A04D53C31F53')
+        call check_8('sin', 'C241EE4B3DFC8F16 0000000000000000 3FEFFC84601D25CE')
+        call check_8('sin', 'C23DA42896F1E58E 0000000000000000 3FD99F64891327B9')
+        call check_8('sin', 'C1DA04BAECD8A094 0000000000000000 BFEC8CBA8C8559D1')
+        call check_8('sin', 'C16FCC37B35B2D10 0000000000000000 BFE09D0E6213BE8B')
+        call check_8('sin', 'C111C17E0FEDBC34 0000000000000000 BFA257AFAABE53F5')
+        call check_8('sin', 'C0E305ACD7CCEFF4 0000000000000000 BFEFE4B6AFA450FC')
+        call check_8('sin', 'C0CB44A6BA07C52A 0000000000000000 BFB093BCEF6628AD')
+        call check_8('sin', 'C07D8F068B51D8BA 0000000000000000 BFEFBB81D8C3C658')
+        call check_8('sin', 'C05A4FD89E46E300 0000000000000000 3FEFFFED20A36A18')
+        call check_8('sin', 'C04EBB9E2B3492F6 0000000000000000 3FEF54F468572AF7')
+        call check_8('sin', 'C03C286ED38C37AA 0000000000000000 BFBDBAB52AB0618B')
+        call check_8('sin', 'C020C65397C15260 0000000000000000 BFEB8E194BD9FDA9')
+        call check_8('sin', 'C014BD6CAF3639E0 0000000000000000 3FEC7E1261975DA8')
+        call check_8('sin', 'BFF713B50117D47C 0000000000000000 BFEFBC797BE9806B')
+        call check_8('sin', '7506AC5B262CA1FF 0000000000000000 3FF0000000000000')
+    end subroutine test_sin
+
+    subroutine test_cos()
+        call check_4('cos', '44CF8A9D 00000000 385BB5F9')
+        call check_4('cos', '43115E34 00000000 3F280BD6')
+        call check_4('cos', '431F25A3 00000000 BEF3EE98')
+        call check_4('cos', '404E59A7 00000000 BF7F2067')
+        call check_4('cos', '43A9A560 00000000 3F800000')
+        call check_4('cos', '4A327797 00000000 3F7B1412')
+        call check_4('cos', '4135CD14 00000000 3EB7B60F')
+        call check_4('cos', '3D224C75 00000000 3F7FCC8F')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '43FCE5F1 00000000 BF800000')
+        call check_4('cos', '7F000000 00000000 3F482B8F')
+        call check_8('cos', '4091475CC9EEDF00 0000000000000000 3FF0000000000000')
+        call check_8('cos', '4164B26C0FB27B62 0000000000000000 3FE9751D1330FD93')
+        call check_8('cos', '3F82371B76A04A64 0000000000000000 3FEFFFAD0D357666')
+        call check_8('cos', '40E134B78126B5CC 0000000000000000 BFAEF72EE321BC11')
+        call check_8('cos', 'C24D747F77DA1024 0000000000000000 3FECE27E8D336B43')
+        call check_8('cos', 'C213D6DFD6B16308 0000000000000000 BFD8C35377701B65')
+        call check_8('cos', 'C2077B4C9D57382C 0000000000000000 BFE91D88896D0F48')
+        call check_8('cos', 'C1F4E86D35E1DDE0 0000000000000000 3FECF18A9D873E72')
+        call check_8('cos', 'C171CF70FE84ECD8 0000000000000000 BFDF4F02988ADD00')
+        call check_8('cos', 'C0F4E9D3D57EE230 0000000000000000 BFEAFCEDB9DD8DE4')
+        call check_8('cos', 'C0CD798620E04F40 0000000000000000 3FD95E3BF21DC082')
+        call check_8('cos', 'C09BF2A7ABEA2B78 0000000000000000 BFDD2BE17EDE4EC2')
+        call check_8('cos', 'C02C38D8F07F8C58 0000000000000000 3F9AC2D4E7C8384F')
+        call check_8('cos', 'BFEAF517D84F5880 0000000000000000 3FE54D15F4FF8C84')
+        call check_8('cos', 'BFCB80A0A859F500 0000000000000000 3FEF43A1520DAA47')
+        call check_8('cos', 'BFC1E25531151AB8 0000000000000000 3FEFB02B6C92EF90')
+        call check_8('cos', 'BF7A5D13B362A4C6 0000000000000000 3FEFFFD48F6C57E9')
+        call check_8('cos', '3F76F853A4A7DE7C 0000000000000000 3FEFFFDF06118278')
+        call check_8('cos', '7506AC5B262CA1FF 0000000000000000 BC214AE72E6BA22F')
+    end subroutine test_cos
+
+    subroutine test_power()
+        call check_4('power', '3FC87515 C268248C 2CADE66C')
+        call check_4('power', '4DD94699 403BDE7D 69ACE0A6')
+        call check_4('power', '3FC6089D C362AACF 0000004E')
+        call check_4('power', '235F9759 BF8DA91E 5E924903')
+        call check_4('power', '3439F0AE 409FEC9E 0756C3F0')
+        call check_4('power', '314EED0C 40597620 0F619057')
+        call check_4('power', '35B7DFFC 3C58DB07 3F561BDC')
+        call check_4('power', '4BD3B822 400A1837 5A235EC0')
+        call check_4('power', '407D9F1C 41C9FB9E 588E96B7')
+        call check_4('power', '474FD2C7 407DC3E1 5E981369')
+        call check_4('power', '3FF691DB C2E81ECD 08958713')
+        call check_4('power', '4A54886A 4067151E 66B0B779')
+        call check_4('power', '48C7AFE0 C08C1379 16A8BEC7')
+        call check_4('power', '4DF0556F C04D44D4 111B63DB')
+        call check_4('power', '3D3B223E C18C1A1C 667A64B6')
+        call check_4('power', '4C800249 3FDE0175 5608B852')
+        call check_4('power', '48DF89FC 3F97F1CA 4AA00371')
+        call check_4('power', '413E29A6 C1ACB36B 18F04D5B')
+        call check_4('power', '40400000 40400000 41D80000')
+        call check_4('power', '40000000 C0400000 3E000000')
+        call check_4('power', '40100000 3FC00000 40580000')
+        call check_4('power', '40A00000 41200000 4B1502F9')
+        call check_4('power', '40A00000 41300000 4C3A43B7')
+        call check_4('power', '41C80000 41380000 5A296816')
+        call check_4('power', '40000000 C3150000 00000001')
+        call check_4('power', '41200000 C0000000 3C23D70A')
+        call check_4('power', '3FC00000 41F80000 488C7153')
+        call check_4('power', '45800800 40400000 51801802')
+        call check_8('power', '3FF452614436521C 40A45F7DFF26C158 78278D63F7202B79')
+        call check_8('power', '3FB2F40008049FF3 C049349F63BCBD36 4BC40DC3FE0A0953')
+        call check_8('power', '3FFAB978CB349A8E 406F0F4EC6E232BD 4B6DC9742B4546BE')
+        call check_8('power', '3C9A7B24359FCF6B C027A39A454AEDF1 674957BB00661E43')
+        call check_8('power', '409DE3E48E091420 4037DF479BB4C264 5032F64ECD7E62F2')
+        call check_8('power', '40E6C7EBAC60519A 404B99B06315EDCB 7571BE88AEF13D86')
+        call check_8('power', '41B25E6BE9CDE905 BFF8298D06ED4420 3D4555CA004B6F9B')
+        call check_8('power', '4003B28BBF867B0E 407DED945B62DAA3 66D6351D5440C24E')
+        call check_8('power', '3E704F2D0D9495DC C033852F5C6157F6 5D2ED8125BCB645E')
+        call check_8('power', '3EB52EBC053FEC5B 4041F02FF029E1AD 13FFDC563AC3F29A')
+        call check_8('power', '3ECCD8C73A5D0DF2 4042C52EE286270A 155927A83ED8FC37')
+        call check_8('power', '3FAF891C0E2A44C2 4039AF4BA4861367 397A5783BBCD17D2')
+        call check_8('power', '3FD15FC6793E3B7A C07A254B5695EE6B 711E9A198D3EEC51')
+        call check_8('power', '415B1E8B87A06827 C041547D75D2A65C 0EA111B4925C33F3')
+        call check_8('power', '41BEC2029D21B38F 4035999701F608CF 6701F0B1C60FCF2B')
+        call check_8('power', '3E8E791F7CB70FD0 C03C2316EDF9BB74 66C0005C38D1FD77')
+        call check_8('power', '3E6C9953583230C0 40408D9DF847E282 0DF0E93BD1E4C7B5')
+        call check_8('power', '40D3656A605C59FC 403F8C7587900D52 5C15BDD5CE11AC1C')
+        call check_8('power', '4008000000000000 4008000000000000 403B000000000000')
+        call check_8('power', '4000000000000000 C008000000000000 3FC0000000000000')
+        call check_8('power', '4002000000000000 3FF8000000000000 400B000000000000')
+        call check_8('power', '4014000000000000 4024000000000000 4162A05F20000000')
+        call check_8('power', '4014000000000000 4026000000000000 41874876E8000000')
+        call check_8('power', '4039000000000000 4027000000000000 43452D02C7E14AF6')
+        call check_8('power', '4000000000000000 C090C80000000000 0000000000000001')
+        call check_8('power', '4024000000000000 C000000000000000 3F847AE147AE147B')
+        call check_8('power', '3FF8000000000000 403F000000000000 41118E2A5AFB5158')
+        call check_8('power', '40B0010000000000 4008000000000000 4230030030010000')
+    end subroutine test_power
+
+end program test_elementary
