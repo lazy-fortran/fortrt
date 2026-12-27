@@ -1,0 +1,115 @@
+!> Files of Linux. The only module that knows its calls.
+module fortrt_system
+  use, intrinsic :: iso_fortran_env, only: int64
+  use fortrt_boxes, only: address_of
+  implicit none
+  private
+  public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error
+  public :: for_reading, for_writing, for_both, make_new, make_missing
+
+  interface
+    subroutine fortrt_system_call(number, a, b, c, d, e, f, result)
+      import :: int64
+      integer(int64), intent(in) :: number, a, b, c, d, e, f
+      integer(int64), intent(out) :: result
+    end subroutine fortrt_system_call
+  end interface
+
+  integer, parameter :: for_reading = 0, for_writing = 1, for_both = 2       !! flags of open
+  integer, parameter :: make_missing = 64, make_new = 64 + 128
+
+  integer(int64), parameter :: c_read = 0, c_write = 1, c_open = 2, c_close = 3, c_place = 8, c_access = 21, c_cut = 77, &
+                               c_remove = 87
+  integer :: last_error = 0                          !! number of the system, 0: none
+
+contains
+
+  subroutine system(number, a, b, c, result)
+    integer(int64), intent(in) :: number, a, b, c
+    integer(int64), intent(out) :: result
+    call fortrt_system_call(number, a, b, c, 0_int64, 0_int64, 0_int64, result)
+    last_error = 0
+    if (result < 0) last_error = int(-result)
+  end subroutine system
+
+  subroutine open_file(name, flags, file)            ! file < 0: it did not work
+    character(len=*), intent(in) :: name
+    integer, intent(in) :: flags
+    integer, intent(out) :: file
+    character(len=len(name) + 1), target :: text
+    integer(int64) :: result
+    text = name//achar(0)
+    call system(c_open, address_of(text), int(flags, int64), 438_int64, result)
+    file = int(result)
+  end subroutine open_file
+
+  subroutine close_file(file)
+    integer, intent(in) :: file
+    integer(int64) :: result
+    call system(c_close, int(file, int64), 0_int64, 0_int64, result)
+  end subroutine close_file
+
+  subroutine read_file(file, text, count)            ! count = 0: end of the file
+    integer, intent(in) :: file
+    character(len=*), intent(inout), target :: text
+    integer, intent(out) :: count
+    integer(int64) :: result
+    call system(c_read, int(file, int64), address_of(text), len(text, int64), result)
+    count = int(max(result, 0_int64))
+  end subroutine read_file
+
+  subroutine write_file(file, text)
+    integer, intent(in) :: file
+    character(len=*), intent(in), target :: text
+    integer(int64) :: result, done
+    done = 0
+    do while (done < len(text))
+      call system(c_write, int(file, int64), address_of(text) + done, len(text) - done, result)
+      if (result <= 0) return
+      done = done + result
+    end do
+  end subroutine write_file
+
+  subroutine set_place(file, place)
+    integer, intent(in) :: file
+    integer(int64), intent(in) :: place
+    integer(int64) :: result
+    call system(c_place, int(file, int64), place, 0_int64, result)
+  end subroutine set_place
+
+  function file_size(file) result(bytes)             ! -1: it has none
+    integer, intent(in) :: file
+    integer(int64) :: bytes, place, ignored
+    call system(c_place, int(file, int64), 0_int64, 1_int64, place)
+    call system(c_place, int(file, int64), 0_int64, 2_int64, bytes)
+    if (bytes < 0) bytes = -1
+    if (place >= 0) call system(c_place, int(file, int64), place, 0_int64, ignored)
+  end function file_size
+
+  subroutine cut_file(file, bytes)
+    integer, intent(in) :: file
+    integer(int64), intent(in) :: bytes
+    integer(int64) :: result
+    call system(c_cut, int(file, int64), bytes, 0_int64, result)
+  end subroutine cut_file
+
+  subroutine remove_file(name)
+    character(len=*), intent(in) :: name
+    character(len=len(name) + 1), target :: text
+    integer(int64) :: result
+    text = name//achar(0)
+    call system(c_remove, address_of(text), 0_int64, 0_int64, result)
+  end subroutine remove_file
+
+  function can_use(name, mode) result(answer)        ! 0 it exists, 2 write, 4 read
+    character(len=*), intent(in) :: name
+    integer, intent(in) :: mode
+    logical :: answer
+    character(len=len(name) + 1), target :: text
+    integer(int64) :: result
+    text = name//achar(0)
+    call system(c_access, address_of(text), int(mode, int64), 0_int64, result)
+    answer = result == 0
+  end function can_use
+
+end module fortrt_system

@@ -1,0 +1,1607 @@
+!> Input and output statements. For each statement the compiler calls begin, then set_number, set_text or set_internal for its
+!> specifiers, start, one of the item procedures for each value, and finish. A function in an item can do the same in between.
+module fortrt_transfer
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+  use, intrinsic :: iso_c_binding, only: c_loc
+  use fortrt_boxes, only: fortrt_box, extent, stride, count_elements, address_of
+  use fortrt_edit, only: edit_record, mode_record, put_integer, put_bits, put_real, put_list_real
+  use fortrt_number, only: read_number, write_number
+  use fortrt_stop, only: fail
+  use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
+                          read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
+                          back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, a_sequential, &
+                          a_direct, a_stream
+  implicit none
+  private
+  public :: begin, set_number, set_text, set_internal, start, item, items, get_number, get_text, finish, finish_program
+
+  interface
+    subroutine fortrt_copy_memory(to, from, bytes)
+      import :: int64
+      integer(int64), intent(in) :: to, from, bytes
+    end subroutine fortrt_copy_memory
+  end interface
+
+  ! The numbers that the compiler uses, see fortran_transfer.f90 of ffc
+  integer, parameter :: o_read = 1, o_write = 2, o_open = 3, o_close = 4, o_inquire = 5, o_backspace = 6, o_endfile = 7, &
+                        o_rewind = 8, o_flush = 9, o_wait = 10, o_length = 11
+  integer, parameter :: s_unit = 1, s_format = 2, s_list = 3, s_advance = 4, s_rec = 5, s_pos = 6, s_handled = 7, s_blank = 8, &
+                        s_decimal = 9, s_delim = 10, s_pad = 11, s_round = 12, s_sign = 13, s_file = 14, s_status = 15, &
+                        s_access = 16, s_form = 17, s_recl = 18, s_position = 19, s_action = 20, s_encoding = 21, &
+                        s_asynchronous = 22, s_newunit = 23, s_size = 24, s_iomsg = 25, s_exist = 26, s_opened = 27, &
+                        s_number = 28, s_named = 29, s_name = 30, s_sequential = 31, s_direct = 32, s_stream = 33, &
+                        s_formatted = 34, s_unformatted = 35, s_nextrec = 36, s_read = 37, s_write = 38, s_readwrite = 39, &
+                        s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43
+  integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
+  integer, parameter :: h_error = 1, h_end = 2, h_record = 4                 ! bits of s_handled
+
+  integer, parameter :: depth_limit = 20
+  type :: group_record
+    integer :: start = 0                             ! first character behind (
+    integer(int64) :: rest = 0                       ! how often it is still repeated
+  end type group_record
+
+  type :: transfer_record
+    integer :: operation = 0, u = 0, status = 0, handled = 0
+    character(len=:), allocatable :: message
+    logical :: has_format = .false., is_list = .false., advances = .true., is_internal = .false., is_started = .false.
+    type(mode_record) :: mode
+    logical :: has_pad = .true.
+    character(len=1) :: delimiter = ' '
+    integer(int64) :: record = 0, position = 0       ! rec= and pos=, 0: not given
+    integer(int64) :: size = 0                       ! characters read, bytes of iolength
+    integer :: number = 0
+    logical :: has_number = .false.
+    ! An internal unit
+    integer(int64) :: address = 0, element_bytes = 0, step = 0, elements = 0, element = 0
+    ! The format
+    character(len=:), allocatable :: format
+    integer :: at = 0, depth = 0, revert_to = 0
+    integer(int64) :: revert_times = 0
+    type(group_record) :: group(depth_limit)
+    integer(int64) :: repeats = 0                    ! of the present descriptor
+    type(edit_record) :: edit = edit_record(' ', -1, -1, -1)
+    logical :: found_edit = .false.
+    ! Lists
+    integer :: values = 0                            ! so far
+    logical :: is_behind_text = .false., is_done = .false., has_comma = .false.
+    character(len=:), allocatable :: value
+    logical :: is_null = .false.
+    integer(int64) :: value_repeats = 0
+    ! open, close, inquire
+    character(len=:), allocatable :: file
+    character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
+    integer(int64) :: record_bytes = 0
+    logical :: exists = .false.
+  end type transfer_record
+
+  integer, parameter :: transfer_limit = 8
+  type(transfer_record) :: state(transfer_limit)
+  integer :: now = 0                                 ! the present statement
+  integer :: last_new = -9                           ! number that newunit= gave
+  integer :: scratch_files = 0
+  character(len=1300) :: field
+
+contains
+
+  ! ------ Statements
+
+  subroutine begin(operation)
+    integer, intent(in) :: operation
+    type(transfer_record) :: empty
+    if (now == transfer_limit) call fail('too many statements for input and output inside each other')
+    now = now + 1
+    state(now) = empty
+    state(now)%operation = operation
+  end subroutine begin
+
+  subroutine set_error(status, message)              ! the first one stays
+    integer, intent(in) :: status
+    character(len=*), intent(in) :: message
+    if (state(now)%status /= 0) return
+    state(now)%status = status
+    state(now)%message = message
+  end subroutine set_error
+
+  subroutine set_number(which, value)
+    integer, intent(in) :: which
+    integer(int64), intent(in) :: value
+    select case (which)
+    case (s_unit)
+      state(now)%number = int(value)
+      state(now)%has_number = .true.
+    case (s_list)
+      state(now)%is_list = .true.
+      state(now)%has_format = .true.
+    case (s_rec)
+      state(now)%record = value
+    case (s_pos)
+      state(now)%position = value
+    case (s_handled)
+      state(now)%handled = int(value)
+    case (s_recl)
+      state(now)%record_bytes = value
+    end select
+  end subroutine set_number
+
+  function first_letter(text) result(letter)         ! large
+    character(len=*), intent(in) :: text
+    character(len=1) :: letter
+    integer :: i
+    letter = ' '
+    do i = 1, len(text)
+      if (text(i:i) == ' ') cycle
+      letter = large(text(i:i))
+      return
+    end do
+  end function first_letter
+
+  function large(letter) result(other)
+    character(len=1), intent(in) :: letter
+    character(len=1) :: other
+    other = letter
+    if (letter >= 'a' .and. letter <= 'z') other = achar(iachar(letter) - 32)
+  end function large
+
+  subroutine set_text(which, text)
+    integer, intent(in) :: which
+    character(len=*), intent(in) :: text
+    character(len=1) :: letter
+    letter = first_letter(text)
+    select case (which)
+    case (s_format)
+      state(now)%format = text
+      state(now)%has_format = .true.
+    case (s_advance)
+      state(now)%advances = letter /= 'N'
+    case (s_blank)
+      state(now)%mode%has_zeros = letter == 'Z'
+    case (s_decimal)
+      state(now)%mode%has_comma = letter == 'C'
+    case (s_delim)
+      state(now)%delimiter = ' '
+      if (letter == 'A') state(now)%delimiter = ''''
+      if (letter == 'Q') state(now)%delimiter = '"'
+    case (s_pad)
+      state(now)%has_pad = letter /= 'N'
+    case (s_sign)
+      state(now)%mode%has_plus = letter == 'P'
+    case (s_file)
+      state(now)%file = trim(text)
+    case (s_status)
+      state(now)%file_status = letter
+    case (s_access)
+      state(now)%access = letter
+      if (letter == 'S') state(now)%access = second_letter(text)
+    case (s_form)
+      state(now)%form = letter
+    case (s_position)
+      state(now)%place = second_letter(text)         ! asis, rewind, append
+    case (s_action)
+      state(now)%action = letter
+      if (large_text(text) == 'READWRITE') state(now)%action = 'B'
+    end select
+  end subroutine set_text
+
+  function second_letter(text) result(letter)
+    character(len=*), intent(in) :: text
+    character(len=1) :: letter
+    integer :: i
+    letter = ' '
+    do i = 1, len(text) - 1
+      if (text(i:i) /= ' ') exit
+    end do
+    if (i < len(text)) letter = large(text(i + 1:i + 1))
+  end function second_letter
+
+  function large_text(text) result(other)
+    character(len=*), intent(in) :: text
+    character(len=:), allocatable :: other
+    integer :: i
+    other = trim(adjustl(text))
+    do i = 1, len(other)
+      other(i:i) = large(other(i:i))
+    end do
+  end function large_text
+
+  subroutine set_internal(box)                       ! a text, or an array with a record in each element
+    type(fortrt_box), intent(in) :: box
+    state(now)%is_internal = .true.
+    state(now)%address = box%address
+    state(now)%element_bytes = box%length
+    state(now)%elements = count_elements(box)
+    state(now)%step = box%length
+    if (box%rank > 0) state(now)%step = box%dimension(stride, 1)
+    state(now)%element = 0
+  end subroutine set_internal
+
+  subroutine start()                                 ! of a transfer, behind its specifiers
+    integer :: u
+    logical :: is_reading
+    state(now)%is_started = .true.
+    if (state(now)%operation == o_length) return
+    is_reading = state(now)%operation == o_read
+    if (state(now)%is_internal) then
+      call new_unit(u)
+      if (u == 0) call fail('too many units')
+      state(now)%u = u
+      call start_line(u)
+    else
+      if (.not. state(now)%has_number) then
+        state(now)%number = 6
+        if (is_reading) state(now)%number = 5
+      end if
+      u = find_unit(state(now)%number)
+      if (u == 0) call open_usual(state(now)%number, u)
+      state(now)%u = u
+      if (state(now)%status /= 0) return
+      state(now)%mode%has_comma = state(now)%mode%has_comma .or. unit(u)%has_comma
+      state(now)%mode%has_plus = state(now)%mode%has_plus .or. unit(u)%has_plus
+      state(now)%mode%has_zeros = state(now)%mode%has_zeros .or. unit(u)%has_zeros
+      state(now)%has_pad = state(now)%has_pad .and. unit(u)%has_pad
+      if (state(now)%delimiter == ' ') state(now)%delimiter = unit(u)%delimiter
+      if (is_reading .and. .not. unit(u)%can_read) call set_error(5003, 'the unit cannot be read')
+      if (.not. is_reading .and. .not. unit(u)%can_write) call set_error(5002, 'the unit cannot be written')
+      if (unit(u)%is_formatted .neqv. state(now)%has_format) call set_error(5004, 'the unit has another form')
+      if (state(now)%status /= 0) return
+      if (state(now)%position > 0) then
+        call end_here(u)
+        call move_to(u, state(now)%position - 1)
+      end if
+      if (state(now)%record > 0) then
+        if (unit(u)%access /= a_direct) call set_error(5005, 'the unit is not direct')
+        unit(u)%next_record = state(now)%record
+        call move_to(u, (state(now)%record - 1)*unit(u)%record_bytes)
+      end if
+      if (is_reading .and. unit(u)%has_written) call end_here(u)
+      if (.not. is_reading .and. .not. unit(u)%has_written) then
+        call start_line(u)
+        unit(u)%has_written = .true.
+      end if
+      if (.not. is_reading) call need(u, 1)
+    end if
+    if (state(now)%has_format .and. .not. state(now)%is_list) call open_format()
+    if (is_reading) call read_first()
+  end subroutine start
+
+  subroutine open_usual(number, u)                   ! fort.10
+    integer, intent(in) :: number
+    integer, intent(out) :: u
+    character(len=20) :: text
+    integer :: n, error
+    call new_unit(u)
+    unit(u)%number = number
+    unit(u)%is_formatted = state(now)%has_format
+    call write_number(int(number, int64), text, n)
+    call connect(u, 'fort.'//text(1:n), 'U', ' ', error)
+    if (error /= 0) then
+      call clear_unit(u)
+      call set_error(error, 'the file cannot be opened')
+    end if
+  end subroutine open_usual
+
+  subroutine read_first()                            ! the record in which the statement begins
+    integer :: u
+    logical :: has_ended
+    u = state(now)%u
+    if (unit(u)%is_open_line .and. .not. state(now)%is_internal) return
+    has_ended = .false.
+    if (state(now)%has_format) then
+      call next_line()
+    else if (unit(u)%access == a_sequential) then
+      if (unit(u)%is_behind_end) call set_error(5001, 'read behind the end of the file')
+      call read_block(u, has_ended)
+      if (has_ended) call set_error(-1, 'end of the file')
+    else
+      call start_line(u)
+      if (unit(u)%access == a_direct) call read_exactly(u, unit(u)%record_bytes, has_ended)
+      if (has_ended .and. unit(u)%length == 0) call set_error(5016, 'the record does not exist')
+    end if
+  end subroutine read_first
+
+  subroutine next_line()                             ! of input with a format
+    integer :: u
+    logical :: has_ended
+    integer(int64) :: from
+    u = state(now)%u
+    if (state(now)%status /= 0) return
+    if (state(now)%is_internal) then
+      call start_line(u)
+      if (state(now)%element >= state(now)%elements) then
+        call set_error(-1, 'end of the file')
+        return
+      end if
+      from = state(now)%address + state(now)%element*state(now)%step
+      state(now)%element = state(now)%element + 1
+      call need(u, int(state(now)%element_bytes))
+      call fortrt_copy_memory(address_of(unit(u)%line), from, state(now)%element_bytes)
+      unit(u)%length = int(state(now)%element_bytes)
+      return
+    end if
+    if (unit(u)%access == a_direct) then
+      call start_line(u)
+      call read_exactly(u, unit(u)%record_bytes, has_ended)
+      unit(u)%next_record = unit(u)%next_record + 1
+      if (has_ended .and. unit(u)%length == 0) call set_error(5016, 'the record does not exist')
+      return
+    end if
+    if (unit(u)%is_behind_end) then
+      call set_error(5001, 'read behind the end of the file')
+      return
+    end if
+    call read_line(u, has_ended)
+    if (has_ended) then
+      call set_error(-1, 'end of the file')
+      unit(u)%is_behind_end = unit(u)%file /= f_input
+    end if
+  end subroutine next_line
+
+  !> The present record is complete
+  subroutine end_line()
+    integer :: u, i
+    integer(int64) :: to
+    u = state(now)%u
+    if (state(now)%operation == o_read) then
+      call next_line()
+      return
+    end if
+    if (state(now)%is_internal) then
+      if (state(now)%element >= state(now)%elements) then
+        call set_error(-1, 'end of the file')
+        return
+      end if
+      if (unit(u)%length > state(now)%element_bytes) then
+        call set_error(-2, 'end of the record')
+        unit(u)%length = int(state(now)%element_bytes)
+      end if
+      call fill_line(int(state(now)%element_bytes))
+      to = state(now)%address + state(now)%element*state(now)%step
+      state(now)%element = state(now)%element + 1
+      call fortrt_copy_memory(to, address_of(unit(u)%line), state(now)%element_bytes)
+      call start_line(u)
+    else if (unit(u)%access == a_direct) then
+      if (unit(u)%length > unit(u)%record_bytes) then
+        call set_error(5009, 'the record is too long')
+        unit(u)%length = int(unit(u)%record_bytes)
+      end if
+      i = unit(u)%length
+      call fill_line(int(unit(u)%record_bytes))
+      if (.not. state(now)%has_format) then
+        do i = i + 1, unit(u)%length
+          unit(u)%line(i:i) = achar(0)
+        end do
+      end if
+      call write_line(u, .false.)
+      unit(u)%is_open_line = .false.
+      unit(u)%next_record = unit(u)%next_record + 1
+    else
+      call write_line(u, .true.)
+    end if
+  end subroutine end_line
+
+  subroutine fill_line(length)                       ! with blanks
+    integer, intent(in) :: length
+    integer :: u, i
+    u = state(now)%u
+    call need(u, length)
+    do i = unit(u)%length + 1, length
+      unit(u)%line(i:i) = ' '
+    end do
+    unit(u)%length = max(unit(u)%length, length)
+  end subroutine fill_line
+
+  subroutine put(text)                               ! at the position in the line
+    character(len=*), intent(in) :: text
+    integer :: u, p
+    u = state(now)%u
+    p = unit(u)%position
+    if (p > unit(u)%length) call fill_line(p)
+    call need(u, p + len(text))
+    unit(u)%line(p + 1:p + len(text)) = text
+    unit(u)%position = p + len(text)
+    unit(u)%length = max(unit(u)%length, unit(u)%position)
+  end subroutine put
+
+  subroutine put_memory(address, bytes)
+    integer(int64), intent(in) :: address, bytes
+    integer :: u, p
+    u = state(now)%u
+    p = unit(u)%position
+    if (p > unit(u)%length) call fill_line(p)
+    call need(u, p + int(bytes))
+    call fortrt_copy_memory(address_of(unit(u)%line) + p, address, bytes)
+    unit(u)%position = p + int(bytes)
+    unit(u)%length = max(unit(u)%length, unit(u)%position)
+  end subroutine put_memory
+
+  ! ------ Values
+
+  !> All elements of an array
+  subroutine items(base, box)
+    integer, intent(in) :: base
+    type(fortrt_box), intent(in) :: box
+    integer(int64) :: index(15), address, count, i
+    integer :: k
+    count = count_elements(box)
+    if (state(now)%operation == o_length) then
+      state(now)%size = state(now)%size + count*box%length
+      return
+    end if
+    index = 0
+    address = box%address
+    do i = 1, count
+      call item(base, box%length, address)
+      do k = 1, box%rank
+        index(k) = index(k) + 1
+        address = address + box%dimension(stride, k)
+        if (index(k) < box%dimension(extent, k)) exit
+        address = address - index(k)*box%dimension(stride, k)
+        index(k) = 0
+      end do
+    end do
+  end subroutine items
+
+  recursive subroutine item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    if (state(now)%status /= 0) return
+    if (state(now)%operation == o_length) then
+      state(now)%size = state(now)%size + bytes
+      return
+    end if
+    state(now)%values = state(now)%values + 1
+    if (.not. state(now)%has_format) then
+      call copy_bytes(bytes, address)
+    else if (state(now)%is_list) then
+      if (state(now)%operation == o_read) call read_list_item(base, bytes, address)
+      if (state(now)%operation == o_write) call write_list_item(base, bytes, address)
+    else if (base == b_complex) then
+      call edit_item(b_real, bytes/2, address)
+      if (state(now)%status == 0) call edit_item(b_real, bytes/2, address + bytes/2)
+    else
+      call edit_item(base, bytes, address)
+    end if
+  end subroutine item
+
+  subroutine copy_bytes(bytes, address)              ! without a format
+    integer(int64), intent(in) :: bytes, address
+    integer :: u
+    logical :: has_ended
+    u = state(now)%u
+    if (state(now)%operation == o_write) then
+      call put_memory(address, bytes)
+      return
+    end if
+    if (unit(u)%access == a_stream) then
+      call start_line(u)
+      call read_exactly(u, bytes, has_ended)
+      if (has_ended) call set_error(-1, 'end of the file')
+    end if
+    if (state(now)%status /= 0) return
+    if (unit(u)%position + bytes > unit(u)%length) then
+      call set_error(5016, 'the record is shorter than the list')
+      return
+    end if
+    call fortrt_copy_memory(address, address_of(unit(u)%line) + unit(u)%position, bytes)
+    unit(u)%position = unit(u)%position + int(bytes)
+  end subroutine copy_bytes
+
+  function integer_at(address, bytes) result(value)
+    integer(int64), intent(in) :: address, bytes
+    integer(int64), target :: value
+    integer :: unused
+    value = 0
+    call fortrt_copy_memory(transfer(c_loc(value), 0_int64), address, bytes)
+    unused = 64 - 8*int(bytes)
+    if (unused > 0) value = shifta(ishft(value, unused), unused)
+  end function integer_at
+
+  function bits_at(address, bytes) result(value)     ! without a sign
+    integer(int64), intent(in) :: address, bytes
+    integer(int64), target :: value
+    value = 0
+    call fortrt_copy_memory(transfer(c_loc(value), 0_int64), address, min(bytes, 8_int64))
+  end function bits_at
+
+  function real_at(address, bytes) result(value)
+    integer(int64), intent(in) :: address, bytes
+    real(real64) :: value
+    if (bytes == 4) then
+      value = real(transfer(int(integer_at(address, bytes), int32), 0.0_real32), real64)
+    else
+      value = transfer(integer_at(address, bytes), 0.0_real64)
+    end if
+  end function real_at
+
+  subroutine store_integer(value, bytes, address)
+    integer(int64), intent(in), target :: value
+    integer(int64), intent(in) :: bytes, address
+    call fortrt_copy_memory(address, transfer(c_loc(value), 0_int64), bytes)
+  end subroutine store_integer
+
+  subroutine store_real(value, bytes, address)
+    real(real64), intent(in) :: value
+    integer(int64), intent(in) :: bytes, address
+    if (bytes == 4) then
+      call store_integer(int(transfer(real(value, real32), 0_int32), int64), bytes, address)
+    else
+      call store_integer(transfer(value, 0_int64), bytes, address)
+    end if
+  end subroutine store_real
+
+  ! ------ Formats
+
+  subroutine open_format()
+    integer :: i
+    i = 1
+    do while (i < len(state(now)%format))
+      if (state(now)%format(i:i) /= ' ') exit
+      i = i + 1
+    end do
+    if (len(state(now)%format) == 0) then
+      call set_error(5010, 'the format is empty')
+    else if (state(now)%format(i:i) /= '(') then
+      call set_error(5010, 'the format does not begin with (')
+    end if
+    state(now)%at = i + 1
+    state(now)%depth = 0
+    state(now)%revert_to = i + 1
+    state(now)%revert_times = 1
+    state(now)%repeats = 0
+  end subroutine open_format
+
+  function here() result(letter)                     ! the present character of the format, without blanks in front of it
+    character(len=1) :: letter
+    letter = achar(0)
+    if (state(now)%at <= len(state(now)%format)) letter = large(state(now)%format(state(now)%at:state(now)%at))
+  end function here
+
+  subroutine skip_blanks()
+    do while (here() == ' ')
+      state(now)%at = state(now)%at + 1
+    end do
+  end subroutine skip_blanks
+
+  subroutine read_count(value)                       ! -1: no number
+    integer, intent(out) :: value
+    value = -1
+    call skip_blanks()
+    do while (here() >= '0' .and. here() <= '9')
+      value = 10*max(value, 0) + iachar(here()) - iachar('0')
+      state(now)%at = state(now)%at + 1
+      call skip_blanks()
+    end do
+  end subroutine read_count
+
+  !> Goes on in the format until the descriptor of a value, does what stands before it. Without a value to come it ends there, at a
+  !> colon or at the end of the format
+  subroutine find_edit(has_value)
+    logical, intent(in) :: has_value
+    integer :: count, value, u
+    character(len=1) :: letter
+    logical :: is_negative
+    u = state(now)%u
+    do while (state(now)%status == 0)
+      if (state(now)%repeats > 0) then
+        if (has_value) state(now)%repeats = state(now)%repeats - 1
+        return
+      end if
+      call skip_blanks()
+      letter = here()
+      is_negative = letter == '-'
+      if (letter == '+' .or. letter == '-') state(now)%at = state(now)%at + 1
+      call read_count(count)
+      if (is_negative) count = -count
+      call skip_blanks()
+      letter = here()
+      state(now)%at = state(now)%at + 1
+      select case (letter)
+      case (',')
+      case ('*')                                     ! *( ... )
+        call skip_blanks()
+        call open_group(huge(1_int64))
+        state(now)%at = state(now)%at + 1
+      case ('(')
+        call open_group(int(max(count, 1), int64))
+      case (')')
+        if (state(now)%depth > 0) then
+          call end_group()
+        else
+          if (.not. has_value) return
+          if (.not. state(now)%found_edit) call set_error(5010, 'the format has no descriptor for a value')
+          state(now)%found_edit = .false.
+          call end_line()
+          state(now)%at = state(now)%revert_to
+          state(now)%repeats = 0
+          if (state(now)%revert_times /= 1) then
+            call open_group(state(now)%revert_times)
+          end if
+        end if
+      case ('''', '"')
+        call put_quoted(letter)
+      case ('H')
+        if (state(now)%operation == o_write) call put(state(now)%format(state(now)%at:state(now)%at + count - 1))
+        state(now)%at = state(now)%at + count
+      case ('X')
+        unit(u)%position = unit(u)%position + max(count, 1)
+      case ('/')
+        do value = 1, max(count, 1)
+          call end_line()
+        end do
+      case (':')
+        if (.not. has_value) return
+      case ('P')
+        state(now)%mode%scale = count
+      case ('T')
+        letter = here()
+        if (letter == 'L' .or. letter == 'R') state(now)%at = state(now)%at + 1
+        call read_count(value)
+        if (letter == 'L') value = max(unit(u)%position - value, 0)
+        if (letter == 'R') value = unit(u)%position + value
+        if (letter /= 'L' .and. letter /= 'R') value = value - 1
+        unit(u)%position = value
+      case ('S')
+        state(now)%mode%has_plus = here() == 'P'
+        if (here() == 'P' .or. here() == 'S') state(now)%at = state(now)%at + 1
+      case ('R')                                     ! RU, RD, RZ, RN, RC, RP: rounding is always to the nearest
+        state(now)%at = state(now)%at + 1
+      case ('L')
+        if (here() == 'Z' .or. here() == 'P') then   ! LZ, LZP, LZS
+          state(now)%at = state(now)%at + 1
+          if (here() == 'P' .or. here() == 'S') state(now)%at = state(now)%at + 1
+        else
+          call read_edit(letter, max(count, 1))
+        end if
+      case ('B')
+        if (here() == 'N' .or. here() == 'Z') then
+          state(now)%mode%has_zeros = here() == 'Z'
+          state(now)%at = state(now)%at + 1
+        else
+          call read_edit(letter, max(count, 1))
+        end if
+      case ('D')
+        if (here() == 'C' .or. here() == 'P') then
+          state(now)%mode%has_comma = here() == 'C'
+          state(now)%at = state(now)%at + 1
+        else
+          call read_edit(letter, max(count, 1))
+        end if
+      case ('E')
+        if (here() == 'N' .or. here() == 'S' .or. here() == 'X') then
+          letter = here()
+          state(now)%at = state(now)%at + 1
+        end if
+        call read_edit(letter, max(count, 1))
+      case ('I', 'O', 'Z', 'F', 'G', 'A')
+        call read_edit(letter, max(count, 1))
+      case default
+        call set_error(5010, 'the format has a mistake')
+      end select
+    end do
+  end subroutine find_edit
+
+  subroutine open_group(times)                       ! behind (, or in front of it for *
+    integer(int64), intent(in) :: times
+    if (state(now)%depth == depth_limit) then
+      call set_error(5010, 'the format has too many parentheses')
+      return
+    end if
+    state(now)%depth = state(now)%depth + 1
+    state(now)%group(state(now)%depth)%start = state(now)%at
+    if (here() == '(') state(now)%group(state(now)%depth)%start = state(now)%at + 1
+    state(now)%group(state(now)%depth)%rest = times
+    if (state(now)%depth == 1) then
+      state(now)%revert_to = state(now)%group(1)%start
+      state(now)%revert_times = times
+      if (times == 1) state(now)%revert_times = -1   ! a group all the same
+    end if
+  end subroutine open_group
+
+  subroutine end_group()
+    integer :: d
+    d = state(now)%depth
+    state(now)%group(d)%rest = state(now)%group(d)%rest - 1
+    if (state(now)%group(d)%rest > 0) then
+      state(now)%at = state(now)%group(d)%start
+    else
+      state(now)%depth = d - 1
+    end if
+  end subroutine end_group
+
+  subroutine put_quoted(quote)
+    character(len=1), intent(in) :: quote
+    integer :: i
+    i = state(now)%at
+    do while (i <= len(state(now)%format))
+      if (state(now)%format(i:i) == quote) then
+        i = i + 1
+        if (i > len(state(now)%format)) exit
+        if (state(now)%format(i:i) /= quote) exit
+      end if
+      if (state(now)%operation == o_write) call put(state(now)%format(i:i))
+      if (state(now)%operation == o_read) unit(state(now)%u)%position = unit(state(now)%u)%position + 1
+      i = i + 1
+    end do
+    state(now)%at = i
+  end subroutine put_quoted
+
+  subroutine read_edit(letter, count)                ! width, digits and exponent
+    character(len=1), intent(in) :: letter
+    integer, intent(in) :: count
+    type(edit_record) :: edit
+    edit = edit_record(letter, -1, -1, -1)
+    call read_count(edit%width)
+    if (here() == '.') then
+      state(now)%at = state(now)%at + 1
+      call read_count(edit%digits)
+      if (here() == 'E' .and. letter /= 'I' .and. letter /= 'A' .and. letter /= 'L') then
+        state(now)%at = state(now)%at + 1
+        call read_count(edit%exponent)
+      end if
+    end if
+    state(now)%edit = edit
+    state(now)%repeats = count
+    state(now)%found_edit = .true.
+  end subroutine read_edit
+
+  subroutine edit_item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    type(edit_record) :: edit
+    character(len=1) :: letter
+    call find_edit(.true.)
+    if (state(now)%status /= 0) return
+    edit = state(now)%edit
+    if (edit%letter == 'G') then
+      select case (base)
+      case (b_integer)
+        edit%letter = 'I'
+        if (edit%width == 0) edit%digits = -1
+        edit%digits = -1
+      case (b_logical)
+        edit%letter = 'L'
+        if (edit%width <= 0) edit%width = 1
+      case (b_character)
+        edit%letter = 'A'
+        if (edit%width == 0) edit%width = -1
+      end select
+    end if
+    letter = edit%letter
+    if (letter == 'A' .and. base /= b_character .or. letter == 'L' .and. base /= b_logical .or. &
+        letter == 'I' .and. base /= b_integer .or. index('FEDNSXG', letter) > 0 .and. base /= b_real) then
+      call set_error(5011, 'the descriptor '//letter//' does not fit to the type of the value')
+      return
+    end if
+    if (state(now)%operation == o_write) call write_field(edit, base, bytes, address)
+    if (state(now)%operation == o_read) call read_field(edit, base, bytes, address)
+  end subroutine edit_item
+
+  subroutine write_field(edit, base, bytes, address)
+    type(edit_record), intent(in) :: edit
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    integer :: n, i
+    select case (edit%letter)
+    case ('A')
+      do i = 1, edit%width - int(bytes)
+        call put(' ')
+      end do
+      n = int(bytes)
+      if (edit%width >= 0) n = min(n, edit%width)
+      call put_memory(address, int(n, int64))
+      return
+    case ('L')
+      do i = 1, edit%width - 1
+        call put(' ')
+      end do
+      if (integer_at(address, bytes) /= 0) call put('T')
+      if (integer_at(address, bytes) == 0) call put('F')
+      return
+    case ('I')
+      call put_integer(integer_at(address, bytes), edit, state(now)%mode, field, n)
+    case ('B')
+      call put_bits(bits_at(address, bytes), 1, edit, field, n)
+    case ('O')
+      call put_bits(bits_at(address, bytes), 3, edit, field, n)
+    case ('Z')
+      call put_bits(bits_at(address, bytes), 4, edit, field, n)
+    case default
+      if (base /= b_real) return
+      call put_real(real_at(address, bytes), int(bytes), edit, state(now)%mode, field, n)
+    end select
+    call put(field(1:n))
+  end subroutine write_field
+
+  !> The next characters of the record, with blanks if it is too short
+  subroutine take_field(width, n)
+    integer, intent(in) :: width
+    integer, intent(out) :: n
+    integer :: u, i, p
+    u = state(now)%u
+    n = min(max(width, 0), len(field))
+    p = unit(u)%position
+    if (p + n > unit(u)%length) then
+      if (.not. state(now)%advances) call set_error(-2, 'end of the record')
+      if (.not. state(now)%has_pad) call set_error(-2, 'end of the record')
+    end if
+    state(now)%size = state(now)%size + min(n, max(unit(u)%length - p, 0))
+    do i = 1, n
+      field(i:i) = ' '
+      if (p + i <= unit(u)%length) field(i:i) = unit(u)%line(p + i:p + i)
+    end do
+    unit(u)%position = p + n
+  end subroutine take_field
+
+  subroutine read_field(edit, base, bytes, address)
+    type(edit_record), intent(in) :: edit
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    integer(int64) :: value
+    integer :: n, width, i, u, p
+    logical :: ok
+    if (edit%letter == 'A') then
+      u = state(now)%u
+      p = unit(u)%position
+      width = edit%width
+      if (width < 0) width = int(bytes)
+      if (p + width > unit(u)%length .and. (.not. state(now)%advances .or. .not. state(now)%has_pad)) &
+        call set_error(-2, 'end of the record')
+      state(now)%size = state(now)%size + min(width, max(unit(u)%length - p, 0))
+      call fill_memory(address, bytes)
+      n = max(width - int(bytes), 0)                 ! the last characters of a field that is too wide
+      i = min(width - n, unit(u)%length - p - n)
+      if (i > 0) call fortrt_copy_memory(address, address_of(unit(u)%line) + p + n, int(i, int64))
+      unit(u)%position = p + width
+      return
+    end if
+    width = edit%width
+    if (width <= 0) width = max(min(unit(state(now)%u)%length - unit(state(now)%u)%position, 40), 1)
+    call take_field(width, n)
+    if (state(now)%status > 0) return
+    select case (edit%letter)
+    case ('L')
+      call read_logical(field(1:n), value, ok)
+      if (ok) call store_integer(value, bytes, address)
+    case ('B', 'O', 'Z')
+      call read_bits(field(1:n), edit%letter, value, ok)
+      if (ok) call store_integer(value, bytes, address)
+    case ('I')
+      call close_blanks(n)
+      value = 0
+      ok = n == 0
+      if (n > 0) call read_number(field(1:n), value, ok)
+      if (ok .and. bytes < 8) ok = value < ishft(1_int64, 8*int(bytes) - 1) .and. value >= -ishft(1_int64, 8*int(bytes) - 1)
+      if (ok) call store_integer(value, bytes, address)
+    case default
+      call close_blanks(n)
+      call read_real(n, edit%digits, base, bytes, address, ok)
+    end select
+    if (.not. ok .and. state(now)%status == 0) call set_error(5010, 'the text is no value of this type')
+  end subroutine read_field
+
+  subroutine fill_memory(address, bytes)             ! with blanks
+    integer(int64), intent(in) :: address, bytes
+    character(len=1), target :: blank
+    integer(int64) :: i
+    blank = ' '
+    do i = 0, bytes - 1
+      call fortrt_copy_memory(address + i, transfer(c_loc(blank), 0_int64), 1_int64)
+    end do
+  end subroutine fill_memory
+
+  subroutine close_blanks(n)                         ! blanks inside a number vanish or are zeros
+    integer, intent(inout) :: n
+    integer :: i, count
+    count = 0
+    do i = 1, n
+      if (field(i:i) == ' ' .and. .not. (state(now)%mode%has_zeros .and. count > 0)) cycle
+      count = count + 1
+      field(count:count) = field(i:i)
+      if (field(count:count) == ' ') field(count:count) = '0'
+    end do
+    n = count
+  end subroutine close_blanks
+
+  subroutine read_logical(text, value, ok)
+    character(len=*), intent(in) :: text
+    integer(int64), intent(out) :: value
+    logical, intent(out) :: ok
+    character(len=1) :: letter
+    integer :: i
+    value = 0
+    i = 1
+    do while (i < len(text))
+      if (text(i:i) /= ' ') exit
+      i = i + 1
+    end do
+    letter = large(text(i:i))
+    if (letter == '.' .and. i < len(text)) letter = large(text(i + 1:i + 1))
+    if (letter == 'T') value = 1
+    ok = letter == 'T' .or. letter == 'F'
+  end subroutine read_logical
+
+  subroutine read_bits(text, letter, value, ok)
+    character(len=*), intent(in) :: text
+    character(len=1), intent(in) :: letter
+    integer(int64), intent(out) :: value
+    logical, intent(out) :: ok
+    integer :: i, bits, d
+    bits = 4
+    if (letter == 'O') bits = 3
+    if (letter == 'B') bits = 1
+    value = 0
+    ok = .true.
+    do i = 1, len(text)
+      if (text(i:i) == ' ') cycle
+      d = index('0123456789ABCDEF', large(text(i:i))) - 1
+      if (d < 0 .or. d >= ishft(1, bits)) ok = .false.
+      value = ior(ishft(value, bits), int(max(d, 0), int64))
+    end do
+  end subroutine read_bits
+
+  !> The number in field(1:n): 1.5, 15 with digits behind an implied point, 1+5, 1d5
+  subroutine read_real(n, places, base, bytes, address, ok)
+    integer, intent(in) :: n, places, base
+    integer(int64), intent(in) :: bytes, address
+    logical, intent(out) :: ok
+    character(len=1320) :: text
+    character(len=1) :: letter
+    integer :: i, k, exponent, sign
+    logical :: has_point, has_exponent
+    real(real64) :: value
+    if (base /= b_real) then
+      ok = .false.
+      return
+    end if
+    ok = .true.
+    if (n == 0) then
+      call store_real(0.0_real64, bytes, address)
+      return
+    end if
+    has_point = .false.
+    has_exponent = .false.
+    k = 0
+    i = 1
+    do while (i <= n)
+      letter = large(field(i:i))
+      if (state(now)%mode%has_comma .and. letter == ',') letter = '.'
+      if (letter == '.') has_point = .true.
+      if (letter == 'I' .or. letter == 'N') then     ! Inf, NaN
+        call read_number(field(1:n), value, ok)
+        if (ok) call store_real(value, bytes, address)
+        return
+      end if
+      if (index('EDQ', letter) > 0 .or. (index('+-', letter) > 0 .and. i > 1)) then
+        has_exponent = .true.
+        exit
+      end if
+      k = k + 1
+      text(k:k) = letter
+      i = i + 1
+    end do
+    exponent = 0
+    if (has_exponent) then
+      sign = 1
+      if (index('EDQ', letter) > 0) i = i + 1
+      if (i <= n) then
+        if (field(i:i) == '-') sign = -1
+        if (field(i:i) == '-' .or. field(i:i) == '+') i = i + 1
+      end if
+      ok = i <= n
+      do i = i, n
+        if (index('0123456789', field(i:i)) == 0) ok = .false.
+        if (exponent < 100000) exponent = 10*exponent + iachar(field(i:i)) - iachar('0')
+      end do
+      exponent = sign*exponent
+    else
+      exponent = -state(now)%mode%scale
+    end if
+    if (.not. has_point) exponent = exponent - max(places, 0)
+    text(k + 1:k + 1) = 'e'
+    call write_number(int(exponent, int64), text(k + 2:), i)
+    k = k + 1 + i
+    if (ok) call read_number(text(1:k), value, ok)
+    if (ok) call store_real(value, bytes, address)
+  end subroutine read_real
+
+  ! ------ Lists: format *
+
+  subroutine write_list_item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    type(edit_record) :: edit
+    integer :: n, width
+    logical :: is_plain_text
+    is_plain_text = base == b_character .and. state(now)%delimiter == ' '
+    if (.not. (is_plain_text .and. state(now)%is_behind_text)) call put(' ')
+    state(now)%is_behind_text = is_plain_text
+    select case (base)
+    case (b_character)
+      if (is_plain_text) call put_memory(address, bytes)
+      if (.not. is_plain_text) call put_delimited(bytes, address)
+      return
+    case (b_logical)
+      if (integer_at(address, bytes) /= 0) call put('T')
+      if (integer_at(address, bytes) == 0) call put('F')
+      return
+    case (b_integer)
+      width = 11
+      if (bytes == 1) width = 4
+      if (bytes == 2) width = 6
+      if (bytes == 8) width = 20
+      edit = edit_record('I', width, -1, -1)
+      call put_integer(integer_at(address, bytes), edit, state(now)%mode, field, n)
+    case (b_real)
+      call put_list_real(real_at(address, bytes), int(bytes), 7 + 9*int(bytes)/4, state(now)%mode, field, n)
+    case default
+      call put_list_complex(bytes, address, n)
+    end select
+    call put(field(1:n))
+  end subroutine write_list_item
+
+  subroutine put_delimited(bytes, address)           ! 'it''s'
+    integer(int64), intent(in) :: bytes, address
+    integer(int64) :: i
+    character(len=1) :: letter
+    call put(state(now)%delimiter)
+    do i = 0, bytes - 1
+      letter = achar(int(iand(integer_at(address + i, 1_int64), 255_int64)))
+      call put(letter)
+      if (letter == state(now)%delimiter) call put(letter)
+    end do
+    call put(state(now)%delimiter)
+  end subroutine put_delimited
+
+  subroutine put_list_complex(bytes, address, n)
+    integer(int64), intent(in) :: bytes, address
+    integer, intent(out) :: n
+    character(len=60) :: first, second
+    character(len=1) :: separator
+    integer :: a, b, width, i
+    separator = ','
+    if (state(now)%mode%has_comma) separator = ';'
+    call put_list_real(real_at(address, bytes/2), int(bytes/2), -1, state(now)%mode, first, a)
+    call put_list_real(real_at(address + bytes/2, bytes/2), int(bytes/2), -1, state(now)%mode, second, b)
+    width = 2*(7 + 9*int(bytes)/8) + 3
+    n = max(width, a + b + 3)
+    do i = 1, n
+      field(i:i) = ' '
+    end do
+    field(n - a - b - 2:n) = '('//first(1:a)//separator//second(1:b)//')'
+  end subroutine put_list_complex
+
+  ! Reading. The position is that of the next character. A value ends in front of its separator, which the next one reads
+
+  function next_letter() result(letter)              ! a line feed at the end of the record
+    character(len=1) :: letter
+    integer :: u
+    u = state(now)%u
+    letter = achar(10)
+    if (unit(u)%position < unit(u)%length) letter = unit(u)%line(unit(u)%position + 1:unit(u)%position + 1)
+    if (letter == achar(9)) letter = ' '
+  end function next_letter
+
+  subroutine step()
+    unit(state(now)%u)%position = unit(state(now)%u)%position + 1
+  end subroutine step
+
+  subroutine skip_to_value()                         ! over blanks and ends of records
+    do while (state(now)%status == 0)
+      if (next_letter() == achar(10)) then
+        call next_line()
+      else if (next_letter() == ' ') then
+        call step()
+      else
+        return
+      end if
+    end do
+  end subroutine skip_to_value
+
+  function is_separator(letter) result(answer)
+    character(len=1), intent(in) :: letter
+    logical :: answer
+    answer = letter == ' ' .or. letter == achar(10) .or. letter == '/' .or. letter == ';' .or. &
+             (letter == ',' .and. .not. state(now)%mode%has_comma)
+  end function is_separator
+
+  function is_comma(letter) result(answer)
+    character(len=1), intent(in) :: letter
+    logical :: answer
+    answer = letter == ','
+    if (state(now)%mode%has_comma) answer = letter == ';'
+  end function is_comma
+
+  subroutine read_value(base)                        ! into value, is_null if there is none
+    integer, intent(in) :: base
+    character(len=1) :: letter
+    integer :: count, digits, before
+    if (state(now)%is_done) return
+    if (state(now)%value_repeats > 0) then
+      state(now)%value_repeats = state(now)%value_repeats - 1
+      return
+    end if
+    state(now)%is_null = .false.
+    call skip_to_value()
+    if (state(now)%status /= 0) return
+    if (state(now)%values > 1 .and. is_comma(next_letter()) .and. .not. state(now)%has_comma) then
+      call step()
+      call skip_to_value()
+      if (state(now)%status /= 0) return
+    end if
+    state(now)%has_comma = .false.
+    if (next_letter() == '/') then
+      state(now)%is_done = .true.
+      state(now)%is_null = .true.
+      return
+    end if
+    if (is_comma(next_letter())) then
+      call step()
+      state(now)%has_comma = .true.                  ! the one in front of the next value
+      state(now)%is_null = .true.
+      return
+    end if
+    ! 3*2.5
+    before = unit(state(now)%u)%position
+    count = 0
+    digits = 0
+    do
+      letter = next_letter()
+      if (letter < '0' .or. letter > '9' .or. digits == 9) exit
+      count = 10*count + iachar(letter) - iachar('0')
+      digits = digits + 1
+      call step()
+    end do
+    if (letter == '*' .and. digits > 0) then
+      call step()
+      state(now)%value_repeats = count - 1
+      if (is_separator(next_letter())) then
+        state(now)%is_null = .true.
+        return
+      end if
+    else
+      unit(state(now)%u)%position = before
+    end if
+    letter = next_letter()
+    state(now)%value = ''
+    if (base == b_character .and. (letter == '''' .or. letter == '"')) then
+      call read_quoted(letter)
+    else if (base == b_complex) then
+      call read_until(')')
+    else
+      do while (.not. is_separator(next_letter()))
+        state(now)%value = state(now)%value//next_letter()
+        call step()
+      end do
+    end if
+  end subroutine read_value
+
+  subroutine read_quoted(quote)
+    character(len=1), intent(in) :: quote
+    call step()
+    do while (state(now)%status == 0)
+      if (next_letter() == achar(10)) then
+        call next_line()
+        cycle
+      end if
+      if (next_letter() == quote) then
+        call step()
+        if (next_letter() /= quote) return
+      end if
+      state(now)%value = state(now)%value//unit(state(now)%u)%line(unit(state(now)%u)%position + 1: &
+                                                                 unit(state(now)%u)%position + 1)
+      call step()
+    end do
+  end subroutine read_quoted
+
+  subroutine read_until(last)                        ! without blanks
+    character(len=1), intent(in) :: last
+    character(len=1) :: letter
+    do while (state(now)%status == 0)
+      letter = next_letter()
+      if (letter == achar(10)) then
+        call next_line()
+        cycle
+      end if
+      call step()
+      if (letter /= ' ') state(now)%value = state(now)%value//letter
+      if (letter == last) return
+    end do
+  end subroutine read_until
+
+  subroutine read_list_item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    integer(int64) :: value
+    integer :: n, i, middle
+    logical :: ok
+    character(len=1) :: separator
+    call read_value(base)
+    if (state(now)%status /= 0 .or. state(now)%is_null) return
+    n = min(len(state(now)%value), len(field))
+    ok = .true.
+    select case (base)
+    case (b_character)
+      call fill_memory(address, bytes)
+      call fortrt_copy_memory(address, address_of(state(now)%value), min(len(state(now)%value, int64), bytes))
+    case (b_logical)
+      call read_logical(state(now)%value, value, ok)
+      if (ok) call store_integer(value, bytes, address)
+    case (b_integer)
+      call read_number(state(now)%value, value, ok)
+      if (ok) call store_integer(value, bytes, address)
+    case (b_real)
+      field(1:n) = state(now)%value(1:n)
+      call read_real(n, 0, base, bytes, address, ok)
+    case default
+      separator = ','
+      if (state(now)%mode%has_comma) separator = ';'
+      middle = index(state(now)%value, separator)
+      ok = middle > 2 .and. n > middle + 1
+      if (ok) then
+        i = middle - 2
+        field(1:i) = state(now)%value(2:middle - 1)
+        call read_real(i, 0, b_real, bytes/2, address, ok)
+        i = n - middle - 1
+        field(1:i) = state(now)%value(middle + 1:n - 1)
+        if (ok) call read_real(i, 0, b_real, bytes/2, address + bytes/2, ok)
+      end if
+    end select
+    if (.not. ok) call set_error(5010, 'the text is no value of this type')
+  end subroutine read_list_item
+
+  ! ------ The end of a statement
+
+  subroutine end_items()                             ! of a transfer
+    integer :: u
+    u = state(now)%u
+    if (state(now)%operation == o_length .or. u == 0) return
+    if (state(now)%has_format .and. .not. state(now)%is_list) call find_edit(.false.)
+    if (state(now)%is_internal) then
+      if (state(now)%operation == o_write) call end_line()
+      call clear_unit(u)
+      return
+    end if
+    if (state(now)%operation == o_read) then
+      if (state(now)%has_format .and. .not. state(now)%advances .and. state(now)%status == 0) then
+        unit(u)%is_open_line = .true.
+      else if (.not. (unit(u)%access == a_stream .and. .not. state(now)%has_format)) then
+        call start_line(u)
+      end if
+    else if (state(now)%has_format) then
+      if (state(now)%advances .or. unit(u)%access == a_direct) then
+        call end_line()
+      else
+        if (unit(u)%position > unit(u)%length) call fill_line(unit(u)%position)
+        call write_line(u, .false.)
+      end if
+    else if (unit(u)%access == a_sequential) then
+      call write_mark(u, unit(u)%length)
+      call write_text(u, unit(u)%line(1:unit(u)%length))
+      call write_mark(u, unit(u)%length)
+      call start_line(u)
+    else if (unit(u)%access == a_stream) then
+      call write_text(u, unit(u)%line(1:unit(u)%length))
+      call start_line(u)
+    else
+      call end_line()
+    end if
+  end subroutine end_items
+
+  subroutine write_mark(u, bytes)
+    integer, intent(in) :: u, bytes
+    integer :: i
+    do i = 0, 3
+      call write_text(u, achar(iand(ishft(bytes, -8*i), 255)))
+    end do
+  end subroutine write_mark
+
+  !> The status for iostat. Without anybody who handles it, an error ends the program
+  function finish() result(status)
+    integer :: status, wanted
+    select case (state(now)%operation)
+    case (o_read, o_write, o_length)
+      call end_items()
+    case (o_open)
+      call open_unit()
+    case (o_close)
+      call close_unit()
+    case (o_inquire)
+      call inquire_unit()
+    case default
+      call place_unit()
+    end select
+    status = state(now)%status
+    if (status /= 0) then
+      wanted = h_error
+      if (status == -1) wanted = h_end
+      if (status == -2) wanted = h_record
+      if (iand(state(now)%handled, wanted) == 0) then
+        call finish_all()
+        call fail(state(now)%message)
+      end if
+    end if
+    now = now - 1
+  end function finish
+
+  subroutine finish_program()
+    call finish_all()
+  end subroutine finish_program
+
+  ! ------ Files
+
+  subroutine open_unit()
+    integer :: u, error, n
+    character(len=20) :: text
+    character(len=1) :: status
+    logical :: is_same
+    if (.not. state(now)%has_number) then
+      last_new = last_new - 1
+      state(now)%number = last_new
+    end if
+    u = find_unit(state(now)%number)
+    is_same = .false.
+    if (u > 0) then
+      if (.not. allocated(state(now)%file)) then
+        is_same = .true.
+      else if (allocated(unit(u)%name)) then
+        is_same = unit(u)%file >= 0 .and. unit(u)%name == state(now)%file
+      end if
+      if (.not. is_same) call disconnect(u, .false.)
+    end if
+    if (is_same) then
+      call set_modes(u)
+      return
+    end if
+    call new_unit(u)
+    if (u == 0) call fail('too many units')
+    status = state(now)%file_status
+    if (.not. allocated(state(now)%file)) then
+      if (status == 'S') then
+        scratch_files = scratch_files + 1
+        call write_number(int(scratch_files, int64), text, n)
+        state(now)%file = 'fort.scratch.'//text(1:n)
+      else
+        call write_number(int(state(now)%number, int64), text, n)
+        state(now)%file = 'fort.'//text(1:n)
+      end if
+    end if
+    call connect(u, state(now)%file, status, state(now)%action, error)
+    if (error /= 0) then
+      call clear_unit(u)
+      if (error == 2) call set_error(error, 'the file '''//state(now)%file//''' does not exist')
+      if (error == 17) call set_error(error, 'the file '''//state(now)%file//''' exists already')
+      call set_error(error, 'the file '''//state(now)%file//''' cannot be opened')
+      return
+    end if
+    unit(u)%number = state(now)%number
+    if (state(now)%access == 'D') unit(u)%access = a_direct
+    if (state(now)%access == 'T') unit(u)%access = a_stream
+    unit(u)%is_formatted = unit(u)%access == a_sequential
+    if (state(now)%form /= ' ') unit(u)%is_formatted = state(now)%form == 'F'
+    unit(u)%record_bytes = state(now)%record_bytes
+    call set_modes(u)
+    if (state(now)%place == 'P') call go_to_end(u)
+  end subroutine open_unit
+
+  subroutine set_modes(u)
+    integer, intent(in) :: u
+    unit(u)%has_comma = state(now)%mode%has_comma
+    unit(u)%has_plus = state(now)%mode%has_plus
+    unit(u)%has_zeros = state(now)%mode%has_zeros
+    unit(u)%has_pad = state(now)%has_pad
+    unit(u)%delimiter = state(now)%delimiter
+  end subroutine set_modes
+
+  subroutine go_to_end(u)
+    use fortrt_system, only: file_size
+    integer, intent(in) :: u
+    call flush_unit(u)
+    call move_to(u, max(file_size(unit(u)%file), 0_int64))
+  end subroutine go_to_end
+
+  subroutine close_unit()
+    integer :: u
+    u = find_unit(state(now)%number)
+    if (u > 0) call disconnect(u, state(now)%file_status == 'D')
+  end subroutine close_unit
+
+  subroutine place_unit()                            ! backspace, endfile, rewind, flush
+    integer :: u, i
+    integer(int64) :: place
+    u = find_unit(state(now)%number)
+    if (u == 0) then
+      if (state(now)%operation == o_flush .or. state(now)%operation == o_wait) return
+      state(now)%has_format = .true.
+      call open_usual(state(now)%number, u)
+      if (state(now)%status /= 0) return
+    end if
+    state(now)%u = u
+    if (unit(u)%file < 0) return
+    select case (state(now)%operation)
+    case (o_flush)
+      call flush_unit(u)
+    case (o_rewind)
+      call end_here(u)
+      call move_to(u, 0_int64)
+      unit(u)%is_behind_end = .false.
+    case (o_endfile)
+      unit(u)%has_written = .true.
+      call end_here(u)
+      unit(u)%is_behind_end = .true.
+    case (o_backspace)
+      call end_here(u)
+      if (unit(u)%is_behind_end) then
+        unit(u)%is_behind_end = .false.
+        return
+      end if
+      place = place_of(u)
+      i = 0
+      if (unit(u)%is_formatted) call back_one_line(u)
+      if (.not. unit(u)%is_formatted) call back_one_block(u)
+    end select
+  end subroutine place_unit
+
+  subroutine inquire_unit()
+    use fortrt_system, only: can_use
+    integer :: i
+    state(now)%u = 0
+    if (allocated(state(now)%file)) then
+      state(now)%exists = can_use(state(now)%file, 0)
+      i = find_unit(6)
+      do i = 1, size(unit)
+        if (.not. unit(i)%is_open .or. .not. allocated(unit(i)%name) .or. unit(i)%file < 0) cycle
+        if (unit(i)%name == state(now)%file) state(now)%u = i
+      end do
+    else
+      state(now)%u = find_unit(state(now)%number)
+      state(now)%exists = state(now)%number >= 0 .or. state(now)%u > 0
+    end if
+  end subroutine inquire_unit
+
+  !> What the last statement found, asked behind finish
+  function get_number(which) result(value)
+    use fortrt_system, only: file_size
+    integer, intent(in) :: which
+    integer(int64) :: value
+    integer :: k, u
+    k = now + 1
+    u = state(k)%u
+    value = 0
+    select case (which)
+    case (s_newunit)
+      value = state(k)%number
+    case (s_size, s_iolength)
+      value = state(k)%size
+      if (state(k)%operation /= o_inquire) return
+      value = -1
+      if (u > 0) then
+        call flush_unit(u)
+        if (unit(u)%file >= 0) value = file_size(unit(u)%file)
+      else if (allocated(state(k)%file)) then
+        value = size_of_file(state(k)%file)
+      end if
+    case (s_exist)
+      if (state(k)%exists) value = 1
+    case (s_opened)
+      if (u > 0) value = 1
+    case (s_number)
+      value = -1
+      if (u > 0) value = unit(u)%number
+    case (s_named)
+      if (u > 0) then
+        if (unit(u)%file >= 0 .and. .not. unit(u)%is_scratch) value = 1
+      end if
+    case (s_recl)
+      value = -1
+      if (u > 0) value = 1073741824
+      if (u > 0) then
+        if (unit(u)%access == a_direct) value = unit(u)%record_bytes
+        if (unit(u)%access == a_stream) value = -2
+      end if
+    case (s_nextrec)
+      if (u > 0) then
+        if (unit(u)%access == a_direct) value = unit(u)%next_record
+      end if
+    case (s_pos)
+      if (u > 0) value = place_of(u) + 1
+    end select
+  end function get_number
+
+  function size_of_file(name) result(bytes)
+    use fortrt_system, only: open_file, close_file, file_size
+    character(len=*), intent(in) :: name
+    integer(int64) :: bytes
+    integer :: file
+    bytes = -1
+    call open_file(name, 0, file)
+    if (file < 0) return
+    bytes = file_size(file)
+    call close_file(file)
+  end function size_of_file
+
+  subroutine get_text(which, text)
+    integer, intent(in) :: which
+    character(len=*), intent(inout) :: text
+    integer :: k, u
+    k = now + 1
+    u = state(k)%u
+    if (which == s_iomsg) then
+      if (state(k)%status /= 0) text = state(k)%message
+      return
+    end if
+    if (which == s_name) then
+      if (allocated(state(k)%file)) text = state(k)%file
+      if (u > 0) then
+        if (allocated(unit(u)%name)) text = unit(u)%name
+        if (unit(u)%file == f_input) text = 'stdin'
+        if (unit(u)%file == f_output) text = 'stdout'
+        if (unit(u)%file == f_error) text = 'stderr'
+      end if
+      return
+    end if
+    text = 'UNDEFINED'
+    if (which == s_sequential .or. which == s_direct .or. which == s_stream .or. which == s_formatted .or. &
+        which == s_unformatted .or. which == s_read .or. which == s_write .or. which == s_readwrite) text = 'UNKNOWN'
+    if (u == 0) return
+    select case (which)
+    case (s_access)
+      text = 'SEQUENTIAL'
+      if (unit(u)%access == a_direct) text = 'DIRECT'
+      if (unit(u)%access == a_stream) text = 'STREAM'
+    case (s_form)
+      text = 'UNFORMATTED'
+      if (unit(u)%is_formatted) text = 'FORMATTED'
+    case (s_action)
+      text = 'READWRITE'
+      if (.not. unit(u)%can_write) text = 'READ'
+      if (.not. unit(u)%can_read) text = 'WRITE'
+    case (s_sequential)
+      call set_answer(unit(u)%access == a_sequential, text)
+    case (s_direct)
+      call set_answer(unit(u)%access == a_direct, text)
+    case (s_stream)
+      call set_answer(unit(u)%access == a_stream, text)
+    case (s_formatted)
+      call set_answer(unit(u)%is_formatted, text)
+    case (s_unformatted)
+      call set_answer(.not. unit(u)%is_formatted, text)
+    case (s_read)
+      call set_answer(unit(u)%can_read, text)
+    case (s_write)
+      call set_answer(unit(u)%can_write, text)
+    case (s_readwrite)
+      call set_answer(unit(u)%can_read .and. unit(u)%can_write, text)
+    case (s_blank)
+      text = 'NULL'
+      if (unit(u)%has_zeros) text = 'ZERO'
+    case (s_decimal)
+      text = 'POINT'
+      if (unit(u)%has_comma) text = 'COMMA'
+    case (s_delim)
+      text = 'NONE'
+      if (unit(u)%delimiter == '''') text = 'APOSTROPHE'
+      if (unit(u)%delimiter == '"') text = 'QUOTE'
+    case (s_pad)
+      call set_answer(unit(u)%has_pad, text)
+    case (s_position)
+      text = 'ASIS'
+      if (place_of(u) == 0) text = 'REWIND'
+      if (place_of(u) > 0 .and. unit(u)%has_written) text = 'APPEND'
+    case (s_sign)
+      text = 'PROCESSOR_DEFINED'
+      if (unit(u)%has_plus) text = 'PLUS'
+    case (s_encoding)
+      text = 'DEFAULT'
+    case (s_asynchronous)
+      text = 'NO'
+    end select
+  end subroutine get_text
+
+  subroutine set_answer(is_so, text)
+    logical, intent(in) :: is_so
+    character(len=*), intent(inout) :: text
+    text = 'NO'
+    if (is_so) text = 'YES'
+  end subroutine set_answer
+
+end module fortrt_transfer

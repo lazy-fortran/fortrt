@@ -27,6 +27,10 @@ Fortran programs          C programs translated by ffc
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
 | [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
 | [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
+| [fortrt_intrinsics](src/fortrt_intrinsics.f90) | intrinsic functions for bits and texts |
+| [fortrt_edit](src/fortrt_edit.f90) | numbers as the edit descriptors of a format show them |
+| [fortrt_boxes](src/fortrt_boxes.f90), [fortrt_temporaries](src/fortrt_temporaries.f90) | array descriptors as in `ISO_Fortran_binding.h`, memory for values of expressions |
+| [fortrt_transfer](src/fortrt_transfer.f90), [fortrt_units](src/fortrt_units.f90), [fortrt_system](src/fortrt_system.f90) | `read`, `write`, `open`, `inquire` and so on, files and units, system calls of Linux. Only for programs of ffc, which supplies the memory and the system call |
 | [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it. [c/linux](c/linux) instead of `start.c` and `files.c` uses files, processes, signals and the terminal of Linux, for programs in the Linux layer of FortOS |
 
 Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, all bit patterns drawn equally:
@@ -42,13 +46,13 @@ Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, al
 fpm test && fpm test --profile release
 ```
 
-Numbers are compared with `strtod` of the C library and with the formatted output of the compiler, texts with the operations of the compiler. Both profiles matter: an
+Numbers are compared with `strtod` of the C library and with the formatted output of the compiler, texts and formats with those of the compiler. Both profiles matter: an
 optimising compiler may use that integers never overflow.
 
 ## Rules
 
 - It depends on nothing. It never uses fortstd, and a function exists in one of the two only: what the language defines is here, everything beyond it in fortstd.
-- `src/` works on memory of the caller, without state, input, output or C library. State exists only in units, memory and `stop`.
+- `src/` works without C library. State exists only in units, temporaries, memory and `stop`, everything else works on memory of the caller.
 - System functions stand in one small module for each system.
 - `c/` is a thin interface to the same code, for programs without another C library.
 - All logic is in Fortran. Functions of C and UNIX are called and offered through `bind(C)`, and `src/` and `system/` contain no C. C remains in
@@ -66,7 +70,7 @@ Each part first works and is then made fast.
 
 1. Text of numbers and strings: done. `fortstd_number` passes on the module for numbers.
 2. Memory in Fortran for the Fortran mode of ffc.
-3. Formats, files and units.
+3. Formats, files and units: done for Linux without `namelist`, asynchronous and derived type transfer.
 4. The C interface in Fortran. It replaces the files in `c/` one by one: first `text.c`, `memory.c` and `sort.c`, then the numbers, last files and `printf`.
    ffc first has to put C and Fortran modules into one program. Done when `c/` holds headers and variable arguments only, and GCC built with it is unchanged.
 5. Adapters for gfortran, Flang and LFortran.

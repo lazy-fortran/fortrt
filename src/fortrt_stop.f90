@@ -3,7 +3,7 @@
 module fortrt_stop
   implicit none
   private
-  public :: fail
+  public :: fail, end_text
 
   interface
     subroutine put_error_byte(byte)
@@ -15,12 +15,18 @@ contains
 
   subroutine fail(message)
     character(len=*), intent(in) :: message
-    integer :: i
-    do i = 1, len(message)
-      call put_error_byte(ichar(message(i:i)))
-    end do
-    call put_error_byte(10)
+    call end_text(message)
     stop 2
   end subroutine fail
+
+  !> stop 'text'
+  subroutine end_text(text)
+    character(len=*), intent(in) :: text
+    integer :: i
+    do i = 1, len(text)
+      call put_error_byte(ichar(text(i:i)))
+    end do
+    call put_error_byte(10)
+  end subroutine end_text
 
 end module fortrt_stop

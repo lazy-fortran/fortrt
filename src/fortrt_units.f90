@@ -1,0 +1,417 @@
+!> Units: the connection of a number with a file, and the record that is read or
+!> written at present. Units 5, 6 and 0 use single bytes of the compiler's system
+!> operations, so a program with only these needs no files.
+module fortrt_units
+  use, intrinsic :: iso_fortran_env, only: int64
+  use fortrt_system, only: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, &
+                           last_error, for_reading, for_writing, for_both, make_new, make_missing
+  implicit none
+  private
+  public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit
+  public :: read_line, read_block, read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
+            back_one_block, end_here, clear_unit
+  public :: f_input, f_output, f_error, f_internal, a_sequential, a_direct, a_stream
+
+  interface
+    subroutine get_byte(byte)
+      integer, intent(out) :: byte
+    end subroutine get_byte
+    subroutine put_byte(byte)
+      integer, intent(in) :: byte
+    end subroutine put_byte
+    subroutine put_error_byte(byte)
+      integer, intent(in) :: byte
+    end subroutine put_error_byte
+  end interface
+
+  integer, parameter :: f_input = -1, f_output = -2, f_error = -3, f_internal = -4       !! instead of the number of a file
+  integer, parameter :: a_sequential = 1, a_direct = 2, a_stream = 3
+  integer, parameter :: room = 65536
+
+  type :: unit_record
+    logical :: is_open = .false.
+    integer :: number = 0
+    integer :: file = 0
+    integer :: access = a_sequential
+    logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false.
+    logical :: has_comma = .false., has_plus = .false., has_zeros = .false., has_pad = .true.
+    character(len=1) :: delimiter = ' '
+    integer(int64) :: record_bytes = 0
+    integer(int64) :: next_record = 1                !! of a direct file
+    character(len=:), allocatable :: name
+    ! A part of the file
+    character(len=:), allocatable :: buffer
+    integer(int64) :: start = 0                      !! its place in the file
+    integer :: used = 0, at = 0                      !! bytes in the buffer, those before the next one
+    logical :: is_changed = .false.
+    logical :: has_written = .false.                 !! last, so the file ends here
+    ! The present record
+    character(len=:), allocatable :: line
+    integer :: length = 0, position = 0              !! position: characters before the next one
+    logical :: is_open_line = .false.                !! the last statement did not advance
+    logical :: is_behind_end = .false.
+  end type unit_record
+
+  integer, parameter :: unit_limit = 100
+  type(unit_record) :: unit(unit_limit)
+  logical :: is_started = .false.
+
+contains
+
+  subroutine start_units()
+    is_started = .true.
+    call open_standard(1, 5, f_input)
+    call open_standard(2, 6, f_output)
+    call open_standard(3, 0, f_error)
+  end subroutine start_units
+
+  subroutine open_standard(u, number, file)
+    integer, intent(in) :: u, number, file
+    unit(u)%is_open = .true.
+    unit(u)%number = number
+    unit(u)%file = file
+    unit(u)%can_read = file == f_input
+    unit(u)%can_write = file /= f_input
+  end subroutine open_standard
+
+  function find_unit(number) result(u)               ! 0: not connected
+    integer, intent(in) :: number
+    integer :: u
+    if (.not. is_started) call start_units()
+    do u = 1, unit_limit
+      if (unit(u)%is_open .and. unit(u)%number == number .and. unit(u)%file /= f_internal) return
+    end do
+    u = 0
+  end function find_unit
+
+  !> number = -1 and a file -4 for an internal one. The caller fills the rest
+  subroutine new_unit(u)
+    integer, intent(out) :: u
+    if (.not. is_started) call start_units()
+    do u = 1, unit_limit
+      if (.not. unit(u)%is_open) then
+        call clear_unit(u)
+        unit(u)%is_open = .true.
+        return
+      end if
+    end do
+    u = 0
+  end subroutine new_unit
+
+  subroutine clear_unit(u)                           ! keeps the memory of the line and the buffer
+    integer, intent(in) :: u
+    unit(u)%is_open = .false.
+    unit(u)%number = 0
+    unit(u)%file = f_internal
+    unit(u)%access = a_sequential
+    unit(u)%is_formatted = .true.
+    unit(u)%can_read = .true.
+    unit(u)%can_write = .true.
+    unit(u)%is_scratch = .false.
+    unit(u)%has_comma = .false.
+    unit(u)%has_plus = .false.
+    unit(u)%has_zeros = .false.
+    unit(u)%has_pad = .true.
+    unit(u)%delimiter = ' '
+    unit(u)%record_bytes = 0
+    unit(u)%next_record = 1
+    unit(u)%start = 0
+    unit(u)%used = 0
+    unit(u)%at = 0
+    unit(u)%is_changed = .false.
+    unit(u)%has_written = .false.
+    unit(u)%length = 0
+    unit(u)%position = 0
+    unit(u)%is_open_line = .false.
+    unit(u)%is_behind_end = .false.
+  end subroutine clear_unit
+
+  !> status: O old, N new, R replace, S scratch, U unknown. action: R, W, B both, blank: what is possible
+  !> error = 0 if it worked
+  subroutine connect(u, name, status, action, error)
+    integer, intent(in) :: u
+    character(len=*), intent(in) :: name
+    character(len=1), intent(in) :: status, action
+    integer, intent(out) :: error
+    integer :: flags, file, tries, first
+    flags = 0
+    if (status == 'N') flags = make_new
+    if (status == 'R' .or. status == 'U' .or. status == 'S') flags = make_missing
+    first = for_both
+    if (action == 'R') first = for_reading
+    if (action == 'W') first = for_writing
+    do tries = 1, 3
+      if (tries == 2) first = for_reading
+      if (tries == 3) first = for_writing
+      call open_file(name, first + flags, file)
+      if (file >= 0 .or. action /= ' ' .or. last_error == 2 .or. last_error == 17) exit
+    end do
+    error = last_error
+    if (file < 0) return
+    error = 0
+    unit(u)%file = file
+    unit(u)%name = name
+    unit(u)%can_read = first /= for_writing
+    unit(u)%can_write = first /= for_reading
+    if (.not. allocated(unit(u)%buffer)) allocate (character(len=room) :: unit(u)%buffer)
+    if (status == 'R') call cut_file(file, 0_int64)
+    if (status == 'S') then
+      unit(u)%is_scratch = .true.
+      call remove_file(name)
+    end if
+  end subroutine connect
+
+  subroutine disconnect(u, is_deleted)
+    integer, intent(in) :: u
+    logical, intent(in) :: is_deleted
+    if (unit(u)%file >= 0) then
+      call end_here(u)
+      call close_file(unit(u)%file)
+      if (is_deleted .and. .not. unit(u)%is_scratch) call remove_file(unit(u)%name)
+    end if
+    call clear_unit(u)
+  end subroutine disconnect
+
+  subroutine finish_all()                            ! at the end of the program
+    integer :: u
+    if (.not. is_started) return
+    do u = 1, unit_limit
+      if (unit(u)%is_open .and. unit(u)%file >= 0) call disconnect(u, .false.)
+    end do
+  end subroutine finish_all
+
+  ! ------ Bytes of the file
+
+  subroutine flush_unit(u)
+    integer, intent(in) :: u
+    if (.not. unit(u)%is_changed) return
+    call set_place(unit(u)%file, unit(u)%start)
+    call write_file(unit(u)%file, unit(u)%buffer(1:unit(u)%used))
+    unit(u)%is_changed = .false.
+  end subroutine flush_unit
+
+  function place_of(u) result(place)                 ! of the next byte, from 0
+    integer, intent(in) :: u
+    integer(int64) :: place
+    place = unit(u)%start + unit(u)%at
+  end function place_of
+
+  subroutine move_to(u, place)
+    integer, intent(in) :: u
+    integer(int64), intent(in) :: place
+    if (place >= unit(u)%start .and. place <= unit(u)%start + unit(u)%used) then
+      unit(u)%at = int(place - unit(u)%start)
+      return
+    end if
+    call flush_unit(u)
+    unit(u)%start = place
+    unit(u)%used = 0
+    unit(u)%at = 0
+  end subroutine move_to
+
+  subroutine next_byte(u, byte)                      ! -1: end of the file
+    integer, intent(in) :: u
+    integer, intent(out) :: byte
+    integer :: count
+    if (unit(u)%file == f_input) then
+      call get_byte(byte)
+      return
+    end if
+    byte = -1
+    if (unit(u)%file < 0) return
+    if (unit(u)%at == unit(u)%used) then
+      call flush_unit(u)
+      unit(u)%start = unit(u)%start + unit(u)%used
+      unit(u)%used = 0
+      unit(u)%at = 0
+      call set_place(unit(u)%file, unit(u)%start)
+      call read_file(unit(u)%file, unit(u)%buffer, count)
+      unit(u)%used = count
+      if (count == 0) return
+    end if
+    unit(u)%at = unit(u)%at + 1
+    byte = ichar(unit(u)%buffer(unit(u)%at:unit(u)%at))
+  end subroutine next_byte
+
+  subroutine write_text(u, text)
+    integer, intent(in) :: u
+    character(len=*), intent(in) :: text
+    integer :: i, done, count
+    if (unit(u)%file == f_output) then
+      do i = 1, len(text)
+        call put_byte(ichar(text(i:i)))
+      end do
+      return
+    else if (unit(u)%file < 0) then
+      do i = 1, len(text)
+        call put_error_byte(ichar(text(i:i)))
+      end do
+      return
+    end if
+    done = 0
+    do while (done < len(text))
+      if (unit(u)%at == room) then
+        call flush_unit(u)
+        unit(u)%start = unit(u)%start + room
+        unit(u)%at = 0
+        unit(u)%used = 0
+      end if
+      count = min(len(text) - done, room - unit(u)%at)
+      unit(u)%buffer(unit(u)%at + 1:unit(u)%at + count) = text(done + 1:done + count)
+      unit(u)%at = unit(u)%at + count
+      unit(u)%used = max(unit(u)%used, unit(u)%at)
+      unit(u)%is_changed = .true.
+      done = done + count
+    end do
+  end subroutine write_text
+
+  !> In front of a change of the direction: an open line ends, and a sequential file has nothing behind what was written last
+  subroutine end_here(u)
+    integer, intent(in) :: u
+    if (unit(u)%file < 0) return
+    if (unit(u)%has_written) then
+      if (unit(u)%is_open_line .and. unit(u)%access == a_sequential) call write_text(u, achar(10))
+      call flush_unit(u)
+      if (unit(u)%access == a_sequential) then
+        call cut_file(unit(u)%file, place_of(u))
+        unit(u)%used = unit(u)%at
+      end if
+    end if
+    call flush_unit(u)
+    unit(u)%has_written = .false.
+    unit(u)%is_open_line = .false.
+    unit(u)%length = 0
+    unit(u)%position = 0
+  end subroutine end_here
+
+  ! ------ Records
+
+  subroutine need(u, count)                          ! room for a line of this length
+    integer, intent(in) :: u, count
+    character(len=:), allocatable :: larger
+    if (.not. allocated(unit(u)%line)) then
+      allocate (character(len=max(count, 200)) :: unit(u)%line)
+    else if (count > len(unit(u)%line)) then
+      allocate (character(len=2*count) :: larger)
+      larger(1:unit(u)%length) = unit(u)%line(1:unit(u)%length)
+      call move_alloc(larger, unit(u)%line)
+    end if
+  end subroutine need
+
+  subroutine start_line(u)
+    integer, intent(in) :: u
+    call need(u, 1)
+    unit(u)%length = 0
+    unit(u)%position = 0
+    unit(u)%is_open_line = .false.
+  end subroutine start_line
+
+  subroutine read_line(u, has_ended)
+    integer, intent(in) :: u
+    logical, intent(out) :: has_ended
+    integer :: byte
+    logical :: has_some
+    call start_line(u)
+    has_ended = .false.
+    has_some = .false.
+    do
+      call next_byte(u, byte)
+      if (byte == 10) exit
+      if (byte < 0) then
+        has_ended = .not. has_some
+        exit
+      end if
+      has_some = .true.
+      call need(u, unit(u)%length + 1)
+      unit(u)%length = unit(u)%length + 1
+      unit(u)%line(unit(u)%length:unit(u)%length) = achar(byte)
+    end do
+    if (unit(u)%length == 0) return
+    if (unit(u)%line(unit(u)%length:unit(u)%length) == achar(13)) unit(u)%length = unit(u)%length - 1
+  end subroutine read_line
+
+  subroutine read_exactly(u, count, has_ended)       ! more bytes for the present record
+    integer, intent(in) :: u
+    integer(int64), intent(in) :: count
+    logical, intent(out) :: has_ended
+    integer(int64) :: i
+    integer :: byte
+    has_ended = .false.
+    call need(u, int(unit(u)%length + count))
+    do i = 1, count
+      call next_byte(u, byte)
+      if (byte < 0) then
+        has_ended = .true.
+        return
+      end if
+      unit(u)%length = unit(u)%length + 1
+      unit(u)%line(unit(u)%length:unit(u)%length) = achar(byte)
+    end do
+  end subroutine read_exactly
+
+  subroutine write_line(u, is_ended)                 ! what the line has now
+    integer, intent(in) :: u
+    logical, intent(in) :: is_ended
+    call write_text(u, unit(u)%line(1:unit(u)%length))
+    if (is_ended) call write_text(u, achar(10))
+    unit(u)%length = 0
+    unit(u)%position = 0
+    unit(u)%is_open_line = .not. is_ended
+  end subroutine write_line
+
+  !> A record without format: its bytes between two numbers of 4 bytes with their count, as by gfortran
+  subroutine read_block(u, has_ended)
+    integer, intent(in) :: u
+    logical, intent(out) :: has_ended
+    integer(int64) :: count
+    call start_line(u)
+    call read_exactly(u, 4_int64, has_ended)
+    if (has_ended) return
+    count = number_at(u, 1)
+    unit(u)%length = 0
+    call read_exactly(u, count, has_ended)
+    if (has_ended) return
+    call move_to(u, place_of(u) + 4)
+  end subroutine read_block
+
+  function number_at(u, first) result(value)
+    integer, intent(in) :: u, first
+    integer(int64) :: value
+    integer :: i
+    value = 0
+    do i = 3, 0, -1
+      value = 256*value + ichar(unit(u)%line(first + i:first + i))
+    end do
+  end function number_at
+
+  ! ------ Back
+
+  subroutine back_one_line(u)
+    integer, intent(in) :: u
+    integer(int64) :: place, i
+    integer :: byte
+    place = place_of(u)
+    if (place == 0) return
+    do i = place - 2, 0, -1
+      call move_to(u, i)
+      call next_byte(u, byte)
+      if (byte == 10) return
+    end do
+    call move_to(u, 0_int64)
+  end subroutine back_one_line
+
+  subroutine back_one_block(u)
+    integer, intent(in) :: u
+    integer(int64) :: place
+    logical :: has_ended
+    place = place_of(u)
+    if (place == 0) return
+    call move_to(u, place - 4)
+    call start_line(u)
+    call read_exactly(u, 4_int64, has_ended)
+    call move_to(u, place - 8 - number_at(u, 1))
+    call start_line(u)
+  end subroutine back_one_block
+
+
+end module fortrt_units
