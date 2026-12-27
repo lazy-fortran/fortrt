@@ -1,0 +1,222 @@
+!> Arrays, allocatable variables and pointers of which only the box is known: the
+!> descriptor of ISO_Fortran_binding.h.
+module fortrt_boxes
+  use, intrinsic :: iso_fortran_env, only: int64
+  use fortrt_temporaries, only: take
+  implicit none
+  private
+  public :: fortrt_box, lower, extent, stride
+  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, new_array, address_of
+
+  type :: fortrt_box
+    integer(int64) :: address                        !! 0: not allocated or associated
+    integer(int64) :: length                         !! bytes of an element
+    integer :: version, rank
+    integer(int64) :: dimension(3, 15)               !! exists only up to rank
+  end type fortrt_box
+  integer, parameter :: lower = 1, extent = 2, stride = 3
+
+  interface
+    subroutine fortrt_take_memory(bytes, address)
+      import :: int64
+      integer(int64), intent(in) :: bytes
+      integer(int64), intent(out) :: address
+    end subroutine fortrt_take_memory
+    subroutine fortrt_give_memory(bytes, address)
+      import :: int64
+      integer(int64), intent(in) :: bytes, address
+    end subroutine fortrt_give_memory
+    subroutine fortrt_copy_memory(to, from, bytes)
+      import :: int64
+      integer(int64), intent(in) :: to, from, bytes
+    end subroutine fortrt_copy_memory
+  end interface
+
+contains
+
+  function count_elements(box) result(count)
+    type(fortrt_box), intent(in) :: box
+    integer(int64) :: count
+    integer :: k
+    count = 1
+    do k = 1, box%rank
+      count = count*box%dimension(extent, k)
+    end do
+  end function count_elements
+
+  function has_no_gaps(box) result(answer)
+    type(fortrt_box), intent(in) :: box
+    logical :: answer
+    integer(int64) :: bytes
+    integer :: k
+    answer = .true.
+    bytes = box%length
+    do k = 1, box%rank
+      if (box%dimension(stride, k) /= bytes) answer = .false.
+      bytes = bytes*box%dimension(extent, k)
+    end do
+  end function has_no_gaps
+
+  !> All elements one behind the other, in memory of the present statement
+  function gather(box) result(address)
+    type(fortrt_box), intent(in) :: box
+    integer(int64) :: address
+    address = box%address
+    if (address == 0 .or. has_no_gaps(box)) return
+    address = take(count_elements(box)*box%length)
+    call copy_elements(box, address, .true.)
+  end function gather
+
+  !> Back from the memory that gather gave
+  subroutine scatter(box, address)
+    type(fortrt_box), intent(in) :: box
+    integer(int64), intent(in) :: address
+    if (address /= box%address) call copy_elements(box, address, .false.)
+  end subroutine scatter
+
+  subroutine copy_elements(box, address, is_out)
+    type(fortrt_box), intent(in) :: box
+    integer(int64), intent(in) :: address
+    logical, intent(in) :: is_out
+    integer(int64) :: index(15), here, there, i
+    integer :: k
+    if (count_elements(box) == 0) return
+    here = box%address
+    there = address
+    index = 0
+    do
+      do i = 1, box%dimension(extent, 1)
+        if (is_out) then
+          call fortrt_copy_memory(there, here, box%length)
+        else
+          call fortrt_copy_memory(here, there, box%length)
+        end if
+        there = there + box%length
+        here = here + box%dimension(stride, 1)
+      end do
+      here = here - box%dimension(extent, 1)*box%dimension(stride, 1)
+      k = 2
+      do while (k <= box%rank)
+        index(k) = index(k) + 1
+        here = here + box%dimension(stride, k)
+        if (index(k) < box%dimension(extent, k)) exit
+        here = here - index(k)*box%dimension(stride, k)
+        index(k) = 0
+        k = k + 1
+      end do
+      if (k > box%rank) exit
+    end do
+  end subroutine copy_elements
+
+  !> associated(a, b)
+  function is_same(a, b) result(answer)
+    type(fortrt_box), intent(in) :: a, b
+    logical :: answer
+    integer :: k
+    answer = .false.
+    if (a%address == 0 .or. a%address /= b%address .or. a%length == 0) return
+    if (a%rank /= b%rank .or. a%length /= b%length) return
+    do k = 1, a%rank
+      if (a%dimension(extent, k) /= b%dimension(extent, k) .or. a%dimension(extent, k) == 0) return
+      if (a%dimension(stride, k) /= b%dimension(stride, k) .and. a%dimension(extent, k) > 1) return
+    end do
+    answer = .true.
+  end function is_same
+
+  !> target = text for an allocatable text whose length is free. The text can be a part of it.
+  subroutine keep_text(target, text)
+    type(fortrt_box), intent(inout) :: target
+    character(len=*), intent(in), target :: text
+    integer(int64) :: address
+    call fortrt_take_memory(len(text, int64), address)
+    call fortrt_copy_memory(address, address_of(text), len(text, int64))
+    if (target%address /= 0) call fortrt_give_memory(target%length, target%address)
+    target%address = address
+    target%length = len(text, int64)
+  end subroutine keep_text
+
+  function address_of(text) result(address)
+    use, intrinsic :: iso_c_binding, only: c_loc
+    character(len=*), intent(in), target :: text
+    integer(int64) :: address
+    address = transfer(c_loc(text), address)
+  end function address_of
+
+  !> An allocatable array for a value with this shape. What it had is lost if the shape changes.
+  !> The bounds change only with the shape
+  subroutine refit(target, length, rank, shape, first)
+    type(fortrt_box), intent(inout) :: target
+    integer(int64), intent(in) :: length
+    integer, intent(in) :: rank
+    integer(int64), intent(in) :: shape(rank), first(rank)
+    logical :: fits
+    integer :: k
+    if (target%address /= 0) then
+      fits = target%length == length
+      do k = 1, rank
+        if (target%dimension(extent, k) /= shape(k)) fits = .false.
+      end do
+      if (fits) return
+      call fortrt_give_memory(count_elements(target)*target%length, target%address)
+    end if
+    call make(target, length, rank, first, shape)
+  end subroutine refit
+
+  !> Memory for an allocatable variable or pointer
+  subroutine make(target, length, rank, first, shape)
+    type(fortrt_box), intent(inout) :: target
+    integer(int64), intent(in) :: length
+    integer, intent(in) :: rank
+    integer(int64), intent(in) :: first(rank), shape(rank)
+    call set_shape(target, length, rank, first, shape)
+    call fortrt_take_memory(count_elements(target)*length, target%address)
+  end subroutine make
+
+  subroutine set_shape(target, length, rank, first, shape)
+    type(fortrt_box), intent(inout) :: target
+    integer(int64), intent(in) :: length
+    integer, intent(in) :: rank
+    integer(int64), intent(in) :: first(rank), shape(rank)
+    integer(int64) :: bytes
+    integer :: k
+    target%length = length
+    target%version = 1
+    target%rank = rank
+    bytes = length
+    do k = 1, rank
+      target%dimension(lower, k) = first(k)
+      target%dimension(extent, k) = shape(k)
+      target%dimension(stride, k) = bytes
+      bytes = bytes*shape(k)
+    end do
+  end subroutine set_shape
+
+  !> A new array for a result, in memory of the present statement
+  subroutine new_array(target, length, rank, shape)
+    type(fortrt_box), intent(inout) :: target
+    integer(int64), intent(in) :: length
+    integer, intent(in) :: rank
+    integer(int64), intent(in) :: shape(rank)
+    integer(int64) :: first(15)
+    first = 1
+    call set_shape(target, length, rank, first, shape)
+    target%address = take(count_elements(target)*length)
+  end subroutine new_array
+
+  !> The allocatable result of a function becomes memory of the statement with the call
+  subroutine make_result(result)
+    type(fortrt_box), intent(inout) :: result
+    integer(int64) :: address, bytes
+    integer :: k
+    if (result%address == 0) return
+    bytes = count_elements(result)*result%length
+    address = take(bytes)
+    call fortrt_copy_memory(address, result%address, bytes)
+    call fortrt_give_memory(bytes, result%address)
+    result%address = address
+    do k = 1, result%rank
+      result%dimension(lower, k) = 1
+    end do
+  end subroutine make_result
+
+end module fortrt_boxes

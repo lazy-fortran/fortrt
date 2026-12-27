@@ -22,7 +22,7 @@ target_include_directories(fortrt PUBLIC
 
 if(FORTRT_BUILD_TESTS)
     enable_testing()
-    foreach(name IN ITEMS number strings)
+    foreach(name IN ITEMS edit number strings)
         add_executable(fortrt_test_${name} test/test_${name}.f90)
         target_link_libraries(fortrt_test_${name} PRIVATE fortrt)
         add_test(NAME fortrt_${name} COMMAND fortrt_test_${name})
