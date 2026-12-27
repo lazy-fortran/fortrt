@@ -73,5 +73,7 @@ Each part first works and is then made fast.
 6. OpenMP library in `openmp/`, once ffc translates parallel regions: a library of its own, linked only by programs that use OpenMP. It offers the
    functions under the names of LLVM's library, so the same program runs with either. First parallel regions, loops, reductions, `critical`,
    `barrier` and `single`, then tasks. `system/` starts threads and lets them sleep and wake. A thread without work spins briefly and then sleeps. No GPUs.
+   Conditions for FortOS: a thread sleeps on an aligned 32-bit number of its own process, only while that has the expected value, and may wake
+   without a reason. Barriers work without a time limit. There is at most one thread per core. With one core a region runs in its caller.
 7. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
    [fortsym](https://github.com/lazy-fortran/fortsym), where a measurement shows a gain: search in texts, groups of digits, `matmul`, sums.
