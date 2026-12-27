@@ -12,7 +12,9 @@
 !> Infinity, NaN and the special cases of x**y are those of IEEE 754.
 module fortrt_elementary
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
-  use fortrt_elementary_tables
+  use fortrt_elementary_tables, only: ln2_high, ln2_low, ln2_4096_high, ln2_4096_middle, ln2_4096_low, pi_256_high, pi_256_middle, &
+    pi_256_low, pi_256_short, pi_256_rest, pi_256_second, pi_256_third, power_high, power_low, fine_power_high, fine_power_low, &
+    factor, log_high, log_low, sin_high, sin_low
   use fortrt_many_digits, only: exact_exp, exact_log, exact_sin, exact_cos, exact_power
   implicit none
   private
