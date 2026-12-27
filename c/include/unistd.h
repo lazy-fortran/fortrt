@@ -20,6 +20,7 @@ int close(int number);
 int unlink(const char *name);
 int chown(const char *name, uid_t user, gid_t group);
 int access(const char *name, int rights);
+int execvp(const char *path, char *const *arguments);
 char *getcwd(char *name, size_t room);
 int isatty(int number);
 pid_t getpid(void);

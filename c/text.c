@@ -5,14 +5,16 @@
 #include <stdlib.h>
 #include <errno.h>
 
-struct block { long part[64]; };                 /* its assignment is one operation of the compiler */
+struct block { long part[64]; };
 
 void *memcpy(void *to, const void *from, size_t n)
 {
   char *a = to;
   const char *b = from;
+#if defined __ffc__ || defined __cseed__         /* other compilers call memcpy for this assignment */
   for (; n >= sizeof(struct block); n -= sizeof(struct block), a += sizeof(struct block), b += sizeof(struct block))
     *(struct block *)a = *(const struct block *)b;
+#endif
   for (; n >= 8; n -= 8, a += 8, b += 8) *(long *)a = *(const long *)b;
   while (n-- > 0) *a++ = *b++;
   return to;

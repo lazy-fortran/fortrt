@@ -312,6 +312,9 @@ double strtod(const char *text, char **end)
   return negative ? -value : value;
 }
 
+float strtof(const char *text, char **end) { return strtod(text, end); }
+long double strtold(const char *text, char **end) { return strtod(text, end); }
+
 /* ------ printf. The parts of the text go to a stream or to memory */
 
 struct target {
