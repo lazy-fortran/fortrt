@@ -696,9 +696,9 @@ contains
     real(real64), intent(in) :: x
     real(real64) :: time
     integer(int64) :: now, offset
-    now = nanoseconds(real_time)
-    call find_offset(now/1000000000, offset)
-    time = 1.0e-9_real64*modulo(now + offset*1000000000, 86400000000000_int64) - x
+    now = nanoseconds(real_time)/1000000             ! milliseconds as from date_and_time
+    call find_offset(now/1000, offset)
+    time = 1.0e-3_real64*modulo(now + offset*1000, 86400000_int64) - x
   end function secnds_any
 
   function mclock_any() result(time)
