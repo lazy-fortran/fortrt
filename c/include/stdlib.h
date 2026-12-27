@@ -29,6 +29,8 @@ unsigned long strtoul(const char *text, char **end, int base);
 long long strtoll(const char *text, char **end, int base);
 unsigned long long strtoull(const char *text, char **end, int base);
 double strtod(const char *text, char **end);
+float strtof(const char *text, char **end);
+long double strtold(const char *text, char **end);
 char *mktemp(char *name);
 int mkstemp(char *name);
 char *mkdtemp(char *name);

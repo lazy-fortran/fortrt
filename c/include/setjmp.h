@@ -1,6 +1,6 @@
 #ifndef SETJMP_H
 #define SETJMP_H
-typedef long jmp_buf[3];
+typedef long jmp_buf[8];            /* ffc and cseed use 3, other compilers also keep registers */
 int _ffc_save_place(long *place);
 void _ffc_restore_place(long *place, long value);
 #define setjmp(place) _ffc_save_place(place)
