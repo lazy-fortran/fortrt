@@ -14,6 +14,8 @@ module fortrt_transfer
   implicit none
   private
   public :: begin, set_number, set_text, set_internal, start, item, items, get_number, get_text, finish, finish_program
+  public :: state, now, o_write, b_character, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
+            integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
 
   interface
     subroutine fortrt_copy_memory(to, from, bytes)
@@ -48,6 +50,9 @@ module fortrt_transfer
     type(mode_record) :: mode
     logical :: has_pad = .true.
     character(len=1) :: delimiter = ' '
+    logical :: has_delimiter = .false.
+    logical :: is_group = .false.                    ! of a namelist
+    logical :: is_repeated = .false.                 ! behind 3*
     integer(int64) :: record = 0, position = 0       ! rec= and pos=, 0: not given
     integer(int64) :: size = 0                       ! characters read, bytes of iolength
     integer :: number = 0
@@ -64,6 +69,7 @@ module fortrt_transfer
     logical :: found_edit = .false.
     ! Lists
     integer :: values = 0                            ! so far
+    integer :: list_items = 0                        ! read so far
     logical :: is_behind_text = .false., is_done = .false., has_comma = .false.
     character(len=:), allocatable :: value
     logical :: is_null = .false.
@@ -111,6 +117,7 @@ contains
       state(now)%number = int(value)
       state(now)%has_number = .true.
     case (s_list)
+      state(now)%is_group = value == 2
       state(now)%is_list = .true.
       state(now)%has_format = .true.
     case (s_rec)
@@ -160,6 +167,7 @@ contains
       state(now)%mode%has_comma = letter == 'C'
     case (s_delim)
       state(now)%delimiter = ' '
+      state(now)%has_delimiter = .true.
       if (letter == 'A') state(now)%delimiter = ''''
       if (letter == 'Q') state(now)%delimiter = '"'
     case (s_pad)
@@ -239,10 +247,16 @@ contains
       state(now)%mode%has_plus = state(now)%mode%has_plus .or. unit(u)%has_plus
       state(now)%mode%has_zeros = state(now)%mode%has_zeros .or. unit(u)%has_zeros
       state(now)%has_pad = state(now)%has_pad .and. unit(u)%has_pad
-      if (state(now)%delimiter == ' ') state(now)%delimiter = unit(u)%delimiter
+      if (.not. state(now)%has_delimiter) then
+        state(now)%delimiter = unit(u)%delimiter
+        state(now)%has_delimiter = unit(u)%has_delimiter
+      end if
       if (is_reading .and. .not. unit(u)%can_read) call set_error(5003, 'the unit cannot be read')
       if (.not. is_reading .and. .not. unit(u)%can_write) call set_error(5002, 'the unit cannot be written')
-      if (unit(u)%is_formatted .neqv. state(now)%has_format) call set_error(5004, 'the unit has another form')
+      if (unit(u)%is_formatted .neqv. state(now)%has_format) then
+        if (state(now)%is_group) call set_error(5004, 'Namelist formatting for unit connected with FORM=''UNFORMATTED''')
+        call set_error(5004, 'the unit has another form')
+      end if
       if (state(now)%status /= 0) return
       if (state(now)%position > 0) then
         call end_here(u)
@@ -967,7 +981,9 @@ contains
       if (state(now)%mode%has_comma .and. letter == ',') letter = '.'
       if (letter == '.') has_point = .true.
       if (letter == 'I' .or. letter == 'N') then     ! Inf, NaN
-        call read_number(field(1:n), value, ok)
+        k = index(field(1:n), '(') - 1               ! NaN(0x33)
+        if (k < 1 .or. field(n:n) /= ')') k = n
+        call read_number(field(1:k), value, ok)
         if (ok) call store_real(value, bytes, address)
         return
       end if
@@ -1013,7 +1029,7 @@ contains
     integer :: n, width
     logical :: is_plain_text
     is_plain_text = base == b_character .and. state(now)%delimiter == ' '
-    if (.not. (is_plain_text .and. state(now)%is_behind_text)) call put(' ')
+    if (.not. (is_plain_text .and. state(now)%is_behind_text) .and. .not. state(now)%is_group) call put(' ')
     state(now)%is_behind_text = is_plain_text
     select case (base)
     case (b_character)
@@ -1036,6 +1052,8 @@ contains
     case default
       call put_list_complex(bytes, address, n)
     end select
+    if (state(now)%is_group .and. (base /= b_real .or. state(now)%is_repeated)) field(1:n) = adjustl(field(1:n))
+    if (state(now)%is_group .and. base == b_complex) n = len_trim(field(1:n))
     call put(field(1:n))
   end subroutine write_list_item
 
@@ -1074,12 +1092,19 @@ contains
 
   function next_letter() result(letter)              ! a line feed at the end of the record
     character(len=1) :: letter
-    integer :: u
-    u = state(now)%u
-    letter = achar(10)
-    if (unit(u)%position < unit(u)%length) letter = unit(u)%line(unit(u)%position + 1:unit(u)%position + 1)
-    if (letter == achar(9)) letter = ' '
+    letter = letter_behind(0)
   end function next_letter
+
+  function letter_behind(distance) result(letter)
+    integer, intent(in) :: distance
+    character(len=1) :: letter
+    integer :: u, i
+    u = state(now)%u
+    i = unit(u)%position + distance + 1
+    letter = achar(10)
+    if (i <= unit(u)%length) letter = unit(u)%line(i:i)
+    if (letter == achar(9)) letter = ' '
+  end function letter_behind
 
   subroutine step()
     unit(state(now)%u)%position = unit(state(now)%u)%position + 1
@@ -1087,7 +1112,7 @@ contains
 
   subroutine skip_to_value()                         ! over blanks and ends of records
     do while (state(now)%status == 0)
-      if (next_letter() == achar(10)) then
+      if (next_letter() == achar(10) .or. (state(now)%is_group .and. next_letter() == '!')) then
         call next_line()
       else if (next_letter() == ' ') then
         call step()
@@ -1097,11 +1122,25 @@ contains
     end do
   end subroutine skip_to_value
 
+  subroutine join_next_line()                        ! behind the present one, at the same position
+    character(len=:), allocatable :: text
+    integer :: u, position
+    u = state(now)%u
+    position = unit(u)%position
+    text = unit(u)%line(1:unit(u)%length)//' '
+    call next_line()
+    if (state(now)%status /= 0) return
+    text = text//unit(u)%line(1:unit(u)%length)
+    call start_line(u)
+    call put(text)
+    unit(u)%position = position
+  end subroutine join_next_line
+
   function is_separator(letter) result(answer)
     character(len=1), intent(in) :: letter
     logical :: answer
     answer = letter == ' ' .or. letter == achar(10) .or. letter == '/' .or. letter == ';' .or. &
-             (letter == ',' .and. .not. state(now)%mode%has_comma)
+             (letter == ',' .and. .not. state(now)%mode%has_comma) .or. (letter == '!' .and. state(now)%is_group)
   end function is_separator
 
   function is_comma(letter) result(answer)
@@ -1167,6 +1206,8 @@ contains
       call read_quoted(letter)
     else if (base == b_complex) then
       call read_until(')')
+    else if (base == b_character .and. state(now)%is_group) then
+      call set_error(5010, 'a text of a namelist needs quotes')
     else
       do while (.not. is_separator(next_letter()))
         state(now)%value = state(now)%value//next_letter()
@@ -1214,7 +1255,9 @@ contains
     integer(int64) :: value
     integer :: n, i, middle
     logical :: ok
+    character(len=20) :: text
     character(len=1) :: separator
+    state(now)%list_items = state(now)%list_items + 1
     call read_value(base)
     if (state(now)%status /= 0 .or. state(now)%is_null) return
     n = min(len(state(now)%value), len(field))
@@ -1246,7 +1289,18 @@ contains
         if (ok) call read_real(i, 0, b_real, bytes/2, address + bytes/2, ok)
       end if
     end select
-    if (.not. ok) call set_error(5010, 'the text is no value of this type')
+    if (ok) return
+    call write_number(int(state(now)%list_items, int64), text, n)
+    select case (base)                               ! the messages of gfortran
+    case (b_integer)
+      call set_error(5010, 'Bad integer for item '//text(1:n)//' in list input')
+    case (b_logical)
+      call set_error(5010, 'Bad logical value while reading item '//text(1:n))
+    case (b_real)
+      call set_error(5010, 'Bad real number in item '//text(1:n)//' of list input')
+    case default
+      call set_error(5010, 'Bad complex floating point number for item '//text(1:n))
+    end select
   end subroutine read_list_item
 
   ! ------ The end of a statement
@@ -1390,6 +1444,7 @@ contains
     unit(u)%has_zeros = state(now)%mode%has_zeros
     unit(u)%has_pad = state(now)%has_pad
     unit(u)%delimiter = state(now)%delimiter
+    unit(u)%has_delimiter = state(now)%has_delimiter
   end subroutine set_modes
 
   subroutine go_to_end(u)

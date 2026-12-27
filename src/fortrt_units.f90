@@ -36,6 +36,7 @@ module fortrt_units
     logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false.
     logical :: has_comma = .false., has_plus = .false., has_zeros = .false., has_pad = .true.
     character(len=1) :: delimiter = ' '
+    logical :: has_delimiter = .false.
     integer(int64) :: record_bytes = 0
     integer(int64) :: next_record = 1                !! of a direct file
     character(len=:), allocatable :: name
@@ -113,6 +114,7 @@ contains
     unit(u)%has_zeros = .false.
     unit(u)%has_pad = .true.
     unit(u)%delimiter = ' '
+    unit(u)%has_delimiter = .false.
     unit(u)%record_bytes = 0
     unit(u)%next_record = 1
     unit(u)%start = 0
