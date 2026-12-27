@@ -2,7 +2,7 @@
 
 Runtime library for Fortran compilers, written in Fortran, under the MIT license. It contains what a translated Fortran program needs
 and the language itself does not translate to machine instructions: text of numbers, operations on strings, formats, files and units,
-memory, `stop`, `matmul`.
+memory, `stop`, `matmul`, `exp`, `sin`.
 
 ```text
 Fortran programs          C programs translated by ffc
@@ -25,9 +25,11 @@ Fortran programs          C programs translated by ffc
 | Module | Content |
 |---|---|
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
+| [fortrt_elementary](src/fortrt_elementary.f90) | `exp`, `log`, `sin`, `cos`, `x**y` and `x**n` for `real32` and `real64`. Always correctly rounded, so with the same bits on every processor |
+| [fortrt_many_digits](src/fortrt_many_digits.f90) | the same functions with integers of up to 560 bits, for the cases that are too close to call |
 | [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
 | [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
-| [fortrt_intrinsics](src/fortrt_intrinsics.f90) | intrinsic functions for bits and texts |
+| [fortrt_intrinsics](src/fortrt_intrinsics.f90) | intrinsic functions for bits and texts, between reals and integers, `mod`, powers of integers |
 | [fortrt_edit](src/fortrt_edit.f90) | numbers as the edit descriptors of a format show them |
 | [fortrt_boxes](src/fortrt_boxes.f90), [fortrt_temporaries](src/fortrt_temporaries.f90) | array descriptors as in `ISO_Fortran_binding.h`, memory for values of expressions |
 | [fortrt_transfer](src/fortrt_transfer.f90), [fortrt_units](src/fortrt_units.f90), [fortrt_system](src/fortrt_system.f90) | `read`, `write`, `open`, `inquire` and so on, files and units, system calls of Linux. Only for programs of ffc, which supplies the memory and the system call |
@@ -40,13 +42,37 @@ Time for one `real64`, gfortran 16.2 `-O3`, one core of an AMD Ryzen 9 5950X, al
 | to text | 75 ns | 830 ns |
 | from text | 40 ns | 530 ns |
 
+Time for one value, `-O2`, compared with the C library of the system, whose results can be wrong in the last bit:
+
+| | Ryzen 9 5950X | glibc 2.44 | Apple M3 Ultra | macOS |
+|---|---|---|---|---|
+| `exp`, `real64` | 11 ns | 3 ns | 4 ns | 2 ns |
+| `log`, `real64` | 12 ns | 3 ns | 5 ns | 2 ns |
+| `sin`, `real64` | 16 ns | 9 ns | 8 ns | 2 ns |
+| `x**y`, `real64` | 37 ns | 8 ns | 17 ns | 5 ns |
+| `exp`, `real32` | 8 ns | 3 ns | 2 ns | 1 ns |
+| `sin`, `real32` | 9 ns | 4 ns | 4 ns | 2 ns |
+
+## Elementary functions
+
+A function subtracts the nearest entry of a table and takes a short polynomial for the rest. The sum of both is kept in two numbers with a known
+error. If that error cannot change the rounding, the result is done, otherwise integers with more digits decide.
+
+The methods are published: the test of the error by A. Ziv (1991), the tables by P. T. P. Tang (1989), exact products by G. W. Veltkamp and
+T. J. Dekker (1971), the reduction of large angles by M. H. Payne and R. N. Hanek (1983). The code is our own.
+[fortsym](https://github.com/lazy-fortran/fortsym) writes the polynomials with a bound of their rounding error, and `tools/` calculates the tables.
+
+`exp` and `log` for `real32` were compared with MPFR and glibc for all 2^32 arguments, `sin` and `cos` for all below 2^20.
+For `real64` and for powers there were some million random arguments and those among 10^8 whose results are closest to the middle of two numbers.
+
 ## Test
 
 ```sh
 fpm test && fpm test --profile release
 ```
 
-Numbers are compared with `strtod` of the C library and with the formatted output of the compiler, texts and formats with those of the compiler. Both profiles matter: an
+Numbers are compared with `strtod` of the C library and with the formatted output of the compiler, texts and formats with those of the compiler, elementary functions with recorded
+values of MPFR. Both profiles matter: an
 optimising compiler may use that integers never overflow.
 
 ## Rules

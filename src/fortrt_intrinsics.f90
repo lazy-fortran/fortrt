@@ -1,10 +1,11 @@
 !> Intrinsic functions that are no single operation of the processor. The compiler finds them by their name and the type of the
-!> first argument: _i8 integers with 64 bits, _t texts, _any arrays of any type.
+!> first argument: _i8 integers with 64 bits, _r8 reals with 64 bits, _t texts, _any arrays of any type.
 module fortrt_intrinsics
-  use, intrinsic :: iso_fortran_env, only: int64
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   implicit none
   private
-  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, &
+  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, &
+            aint_r8, anint_r8, nint_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
             adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
 
 contains
@@ -27,6 +28,27 @@ contains
       step = step/2
     end do
   end function leadz_i8
+
+  !> i**n. A result with more bits loses the first ones, as with repeated multiplication
+  pure function power_i8_i8(i, n) result(power)
+    integer(int64), intent(in) :: i, n
+    integer(int64) :: power, square, rest
+    if (n < 0) then
+      power = 0
+      if (i == 0) power = 1/i                        ! undefined, ends the program like a division by 0
+      if (i == 1 .or. (i == -1 .and. .not. btest(n, 0))) power = 1
+      if (i == -1 .and. btest(n, 0)) power = -1
+      return
+    end if
+    power = 1
+    square = i
+    rest = n
+    do while (rest > 0)
+      if (btest(rest, 0)) power = power*square
+      square = square*square
+      rest = ishft(rest, -1)
+    end do
+  end function power_i8_i8
 
   pure function trailz_i8(i) result(count)
     integer(int64), intent(in) :: i
@@ -153,5 +175,91 @@ contains
       end if
     end do
   end function index_t
+
+  ! ------ Reals to integers. From 2**52 on every real is one
+
+  pure elemental function aint_r8(a) result(x)
+    real(real64), intent(in) :: a
+    real(real64) :: x
+    x = a
+    if (abs(a) < 2.0_real64**52) x = sign(real(int(a, int64), real64), a)
+  end function aint_r8
+
+  pure elemental function anint_r8(a) result(x)      ! a half goes away from 0
+    real(real64), intent(in) :: a
+    real(real64) :: x
+    x = aint_r8(a)
+    if (abs(a - x) >= 0.5_real64) x = x + sign(1.0_real64, a)
+  end function anint_r8
+
+  pure elemental function nint_r8(a) result(i)
+    real(real64), intent(in) :: a
+    integer(int64) :: i
+    i = int(a, int64)
+    if (abs(a) >= 2.0_real64**52) return
+    if (abs(a - i) >= 0.5_real64) i = i + merge(1, -1, a > 0)
+  end function nint_r8
+
+  pure elemental function floor_r8(a) result(i)
+    real(real64), intent(in) :: a
+    integer(int64) :: i
+    i = int(a, int64)
+    if (i > a) i = i - 1
+  end function floor_r8
+
+  pure elemental function ceiling_r8(a) result(i)
+    real(real64), intent(in) :: a
+    integer(int64) :: i
+    i = int(a, int64)
+    if (i < a) i = i + 1
+  end function ceiling_r8
+
+  !> a - int(a/p) p, without any rounding: a long division of the mantissas
+  pure elemental function mod_r8(a, p) result(rest)
+    real(real64), intent(in) :: a, p
+    real(real64) :: rest
+    integer(int64) :: x, y
+    integer :: i, k, step
+
+    rest = a
+    if (abs(a) < abs(p)) return
+    if (.not. (abs(a) <= huge(a) .and. abs(p) > 0)) then
+      rest = (a*p)/(a*p)                             ! NaN
+      return
+    end if
+    call divide_exponent(abs(a), x, i)
+    call divide_exponent(abs(p), y, k)
+    x = mod(x, y)
+    do while (i > k .and. x > 0)
+      step = min(i - k, 10)
+      x = mod(ishft(x, step), y)
+      i = i - step
+    end do
+    if (x == 0) k = 0
+    rest = real(x, real64)                           ! x 2**k in two steps, as 2**k can be too small
+    if (k < -1000) rest = transfer(ishft(int(k + 1123, int64), 52), rest)*rest*2.0_real64**(-100)
+    if (k >= -1000) rest = transfer(ishft(int(k + 1023, int64), 52), rest)*rest
+    rest = sign(rest, a)
+  end function mod_r8
+
+  pure subroutine divide_exponent(a, mantissa, exponent)         ! a = mantissa 2**exponent
+    real(real64), intent(in) :: a
+    integer(int64), intent(out) :: mantissa
+    integer, intent(out) :: exponent
+    integer(int64) :: bits
+    bits = transfer(a, bits)
+    mantissa = iand(bits, 2_int64**52 - 1)
+    exponent = int(ishft(bits, -52)) - 1075
+    if (exponent > -1075) mantissa = mantissa + 2_int64**52
+    if (exponent == -1075) exponent = -1074
+  end subroutine divide_exponent
+
+  pure elemental function modulo_r8(a, p) result(rest)           ! a - floor(a/p) p
+    real(real64), intent(in) :: a, p
+    real(real64) :: rest
+    rest = mod_r8(a, p)
+    if (rest == 0) rest = sign(rest, p)
+    if (rest /= 0 .and. (rest < 0 .neqv. p < 0)) rest = rest + p
+  end function modulo_r8
 
 end module fortrt_intrinsics

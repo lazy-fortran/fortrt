@@ -17,3 +17,13 @@ source-form = "free"
 name = "make_powers_of_ten"
 source-dir = "tools"
 main = "make_powers_of_ten.f90"
+
+[[executable]]
+name = "make_constants"
+source-dir = "tools"
+main = "make_constants.f90"
+
+[[executable]]
+name = "make_elementary_tables"
+source-dir = "tools"
+main = "make_elementary_tables.f90"
