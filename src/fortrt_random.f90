@@ -1,0 +1,113 @@
+!> Random numbers: xoshiro256** (D. Blackman, S. Vigna, ACM Transactions on Mathematical Software 47, 36, 2021). The seed has
+!> eight default integers. Without one, the numbers of each run are others.
+module fortrt_random
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+  use, intrinsic :: iso_c_binding, only: c_loc
+  use fortrt_boxes, only: fortrt_box, stride, extent, copy_bytes
+  use fortrt_clock, only: nanoseconds, real_time
+  implicit none
+  private
+  public :: random_number_r4, random_number_r8, random_number_i8, random_seed_any, random_init_any
+
+  integer(int64) :: state(4) = 0
+  logical :: is_seeded = .false.
+
+contains
+
+  subroutine draw(bits)
+    integer(int64), intent(out) :: bits
+    integer(int64) :: t
+    if (.not. is_seeded) call seed_by_time()
+    bits = turned(state(2)*5, 7)*9
+    t = shiftl(state(2), 17)
+    state(3) = ieor(state(3), state(1))
+    state(4) = ieor(state(4), state(2))
+    state(2) = ieor(state(2), state(3))
+    state(1) = ieor(state(1), state(4))
+    state(3) = ieor(state(3), t)
+    state(4) = turned(state(4), 45)
+  end subroutine draw
+
+  pure function turned(x, k) result(y)
+    integer(int64), intent(in) :: x
+    integer, intent(in) :: k
+    integer(int64) :: y
+    y = ior(shiftl(x, k), shiftr(x, 64 - k))
+  end function turned
+
+  subroutine fill_state(start)                       ! splitmix64
+    integer(int64), intent(in) :: start
+    integer(int64) :: sum, z
+    integer :: i
+    sum = start
+    do i = 1, 4
+      sum = sum - 7046029254386353131_int64
+      z = sum
+      z = ieor(z, shiftr(z, 30))*(-4658895280553007687_int64)
+      z = ieor(z, shiftr(z, 27))*(-7723592293110705685_int64)
+      state(i) = ieor(z, shiftr(z, 31))
+    end do
+    is_seeded = .true.
+  end subroutine fill_state
+
+  subroutine seed_by_time()
+    call fill_state(ieor(nanoseconds(real_time), shiftl(nanoseconds(1), 20)))
+  end subroutine seed_by_time
+
+  subroutine random_number_r8(harvest)
+    real(real64), intent(out) :: harvest
+    integer(int64) :: bits
+    call draw(bits)
+    harvest = shiftr(bits, 11)*2.0_real64**(-53)
+  end subroutine random_number_r8
+
+  subroutine random_number_r4(harvest)
+    real(real32), intent(out) :: harvest
+    integer(int64) :: bits
+    call draw(bits)
+    harvest = real(shiftr(bits, 40), real32)*2.0_real32**(-24)
+  end subroutine random_number_r4
+
+  subroutine random_number_i8(harvest)
+    integer(int64), intent(out) :: harvest
+    call draw(harvest)
+  end subroutine random_number_i8
+
+  subroutine random_seed_any(size, put, get)
+    integer(int64), intent(out), optional :: size
+    type(fortrt_box), intent(in), optional :: put, get
+    integer(int32), target :: word
+    integer(int64) :: words(8)
+    integer :: i
+    if (present(size)) size = 8
+    if (present(put)) then
+      words = 0
+      do i = 1, int(min(put%dimension(extent, 1), 8_int64))
+        call copy_bytes(transfer(c_loc(word), 0_int64), put%address + (i - 1)*put%dimension(stride, 1), 4_int64)
+        words(i) = iand(int(word, int64), 4294967295_int64)
+      end do
+      do i = 1, 4
+        state(i) = ieor(ior(words(2*i - 1), shiftl(words(2*i), 32)), 1234567890123456789_int64*i)
+      end do
+      is_seeded = .true.
+      if (all(state == 0)) call fill_state(0_int64)
+    else if (present(get)) then
+      if (.not. is_seeded) call seed_by_time()
+      do i = 1, int(min(get%dimension(extent, 1), 8_int64))
+        words(1) = ieor(state((i + 1)/2), 1234567890123456789_int64*((i + 1)/2))
+        if (iand(i, 1) == 0) words(1) = shiftr(words(1), 32)
+        word = transfer(words(1), word)
+        call copy_bytes(get%address + (i - 1)*get%dimension(stride, 1), transfer(c_loc(word), 0_int64), 4_int64)
+      end do
+    else if (.not. present(size)) then
+      call seed_by_time()
+    end if
+  end subroutine random_seed_any
+
+  subroutine random_init_any(repeatable, image_distinct)
+    logical, intent(in) :: repeatable, image_distinct
+    if (repeatable) call fill_state(merge(1_int64, 0_int64, image_distinct))
+    if (.not. repeatable) call seed_by_time()
+  end subroutine random_init_any
+
+end module fortrt_random

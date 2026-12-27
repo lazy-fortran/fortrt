@@ -27,11 +27,17 @@ Fortran programs          C programs translated by ffc
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
 | [fortrt_elementary](src/fortrt_elementary.f90) | `exp`, `log`, `sin`, `cos`, `x**y` and `x**n` for `real32` and `real64`. Always correctly rounded, so with the same bits on every processor |
 | [fortrt_many_digits](src/fortrt_many_digits.f90) | the same functions with integers of up to 560 bits, for the cases that are too close to call |
+| [fortrt_mathematics](src/fortrt_mathematics.f90), [fortrt_pairs](src/fortrt_pairs.f90) | the other real functions of the standard from `tan` to `erfc_scaled`, correctly rounded except the Bessel functions (error up to 5.5 units in the last place) |
+| [fortrt_complex](src/fortrt_complex.f90) | functions of complex numbers, error up to 5 units in the last place of the larger part |
+| [fortrt_model](src/fortrt_model.f90) | parts and neighbours of real numbers, bit patterns, choice of kinds |
 | [fortrt_strings](src/fortrt_strings.f90) | assignment, comparison, `index` and `len_trim` for texts of any length |
 | [fortrt_stop](src/fortrt_stop.f90) | message and end of the program after an error |
 | [fortrt_intrinsics](src/fortrt_intrinsics.f90) | intrinsic functions for bits and texts, between reals and integers, `mod`, powers of integers |
 | [fortrt_edit](src/fortrt_edit.f90) | numbers as the edit descriptors of a format show them |
 | [fortrt_boxes](src/fortrt_boxes.f90), [fortrt_temporaries](src/fortrt_temporaries.f90) | array descriptors as in `ISO_Fortran_binding.h`, memory for values of expressions |
+| [fortrt_shapes](src/fortrt_shapes.f90) | `reshape`, `transpose`, `spread`, `pack`, `unpack`, `cshift`, `eoshift` for elements of any type |
+| [fortrt_ieee](src/fortrt_ieee.f90) | the procedures of `ieee_exceptions` and `ieee_arithmetic`. Only for programs of ffc |
+| [fortrt_random](src/fortrt_random.f90), [fortrt_clock](src/fortrt_clock.f90), [fortrt_command](src/fortrt_command.f90) | random numbers, time, command line, environment and other programs. Only for programs of ffc |
 | [fortrt_transfer](src/fortrt_transfer.f90), [fortrt_units](src/fortrt_units.f90), [fortrt_system](src/fortrt_system.f90) | `read`, `write`, `open`, `inquire` and so on, files and units, system calls of Linux. Only for programs of ffc, which supplies the memory and the system call |
 | [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it. [c/linux](c/linux) instead of `start.c` and `files.c` uses files, processes, signals and the terminal of Linux, for programs in the Linux layer of FortOS |
 

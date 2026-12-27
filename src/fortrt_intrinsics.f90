@@ -5,7 +5,7 @@ module fortrt_intrinsics
   implicit none
   private
   public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, &
-            aint_r8, anint_r8, nint_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
+            aint_r8, anint_r8, nint_r8, dim_i8, dim_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
             adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
 
 contains
@@ -261,5 +261,19 @@ contains
     if (rest == 0) rest = sign(rest, p)
     if (rest /= 0 .and. (rest < 0 .neqv. p < 0)) rest = rest + p
   end function modulo_r8
+
+  pure elemental function dim_i8(x, y) result(difference)        ! 0 for a negative difference
+    integer(int64), intent(in) :: x, y
+    integer(int64) :: difference
+    difference = 0
+    if (x > y) difference = x - y
+  end function dim_i8
+
+  pure elemental function dim_r8(x, y) result(difference)
+    real(real64), intent(in) :: x, y
+    real(real64) :: difference
+    difference = 0
+    if (.not. x <= y) difference = x - y
+  end function dim_r8
 
 end module fortrt_intrinsics

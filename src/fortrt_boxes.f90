@@ -6,7 +6,8 @@ module fortrt_boxes
   implicit none
   private
   public :: fortrt_box, lower, extent, stride
-  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, new_array, address_of
+  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, new_array, address_of, copy_bytes, &
+            is_contiguous_any
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
@@ -43,6 +44,18 @@ contains
       count = count*box%dimension(extent, k)
     end do
   end function count_elements
+
+  subroutine copy_bytes(to, from, bytes)             ! addresses
+    integer(int64), intent(in) :: to, from, bytes
+    call fortrt_copy_memory(to, from, bytes)
+  end subroutine copy_bytes
+
+  function is_contiguous_any(array) result(answer)
+    type(fortrt_box), intent(in) :: array
+    logical :: answer
+    answer = count_elements(array) <= 1
+    if (.not. answer) answer = has_no_gaps(array)
+  end function is_contiguous_any
 
   function has_no_gaps(box) result(answer)
     type(fortrt_box), intent(in) :: box
