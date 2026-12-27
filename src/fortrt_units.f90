@@ -7,7 +7,7 @@ module fortrt_units
                            last_error, for_reading, for_writing, for_both, make_new, make_missing
   implicit none
   private
-  public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit
+  public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
   public :: read_line, read_block, read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
             back_one_block, end_here, clear_unit
   public :: f_input, f_output, f_error, f_internal, a_sequential, a_direct, a_stream
@@ -181,6 +181,14 @@ contains
   end subroutine finish_all
 
   ! ------ Bytes of the file
+
+  subroutine flush_all()                             ! before another program starts
+    integer :: u
+    if (.not. is_started) return
+    do u = 1, unit_limit
+      if (unit(u)%is_open .and. unit(u)%file >= 0) call flush_unit(u)
+    end do
+  end subroutine flush_all
 
   subroutine flush_unit(u)
     integer, intent(in) :: u

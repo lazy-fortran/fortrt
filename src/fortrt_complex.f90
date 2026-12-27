@@ -1,0 +1,270 @@
+!> The intrinsic functions of complex numbers. Each part comes from correctly rounded real functions. Branch cuts and signs of
+!> zeros are those of the standard (W. Kahan, Branch cuts for complex elementary functions, 1987).
+module fortrt_complex
+  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use fortrt_elementary, only: exp_r8, log_r8, sin_r8, cos_r8
+  use fortrt_mathematics, only: atan2_r8, sinh_r8, cosh_r8, tan_r8, tanh_r8, hypot_r8, asinh_r8, asin_r8, acos_r8, acosh_r8
+  use fortrt_model, only: exponent_r8, scale_r8
+  use fortrt_pairs, only: pair, operator(+), exact_sum, exact_product, log_pair, value
+  implicit none
+  private
+  public :: abs_c8, exp_c8, log_c8, sqrt_c8, sin_c8, cos_c8, tan_c8, sinh_c8, cosh_c8, tanh_c8, asin_c8, acos_c8, atan_c8, &
+            asinh_c8, acosh_c8, atanh_c8, power_c8_i8, power_c8_c8, quotient_c8
+
+contains
+
+  pure elemental function whole(x, y) result(z)
+    real(real64), intent(in) :: x, y
+    complex(real64) :: z
+    z = cmplx(x, y, real64)
+  end function whole
+
+  pure elemental function abs_c8(z) result(r)
+    complex(real64), intent(in) :: z
+    real(real64) :: r
+    r = hypot_r8(real(z), aimag(z))
+  end function abs_c8
+
+  pure elemental function exp_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    real(real64) :: r, half
+    if (abs(aimag(z)) <= 0) then
+      w = whole(exp_r8(real(z)), aimag(z))
+    else if (real(z) > 700) then
+      half = exp_r8(real(z)/2)
+      w = whole(half*cos_r8(aimag(z))*half, half*sin_r8(aimag(z))*half)
+    else
+      r = exp_r8(real(z))
+      w = whole(r*cos_r8(aimag(z)), r*sin_r8(aimag(z)))
+    end if
+  end function exp_c8
+
+  pure elemental function log_of_size(x, y) result(r)            ! also near abs(z) = 1, where the logarithm is nearly 0
+    real(real64), intent(in) :: x, y
+    real(real64) :: r
+    r = hypot_r8(x, y)
+    if (r > 0.5_real64 .and. r < 2) then
+      r = 0.5_real64*value(log_pair(exact_product(x, x) + exact_product(y, y)))
+    else
+      r = log_r8(r)
+    end if
+  end function log_of_size
+
+  pure elemental function log_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = whole(log_of_size(real(z), aimag(z)), atan2_r8(aimag(z), real(z)))
+  end function log_c8
+
+  pure elemental function sqrt_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    real(real64) :: x, y, factor, back, r
+    x = real(z)
+    y = aimag(z)
+    if (abs(x) <= 0 .and. abs(y) <= 0) then
+      w = whole(0.0_real64, y)
+      return
+    end if
+    factor = 1
+    back = 1
+    if (max(abs(x), abs(y)) > 2.0_real64**1000) then
+      factor = 2.0_real64**(-4)
+      back = 4
+    else if (max(abs(x), abs(y)) < 2.0_real64**(-900)) then
+      factor = 2.0_real64**100
+      back = 2.0_real64**(-50)
+    end if
+    x = x*factor
+    y = y*factor
+    r = sqrt((abs(x) + hypot_r8(x, y))*0.5_real64)
+    if (x >= 0) then
+      w = whole(r*back, y/(2*r)*back)
+    else
+      w = whole(abs(y)/(2*r)*back, sign(r, y)*back)
+    end if
+  end function sqrt_c8
+
+  pure elemental function sin_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = whole(sin_r8(real(z))*cosh_r8(aimag(z)), cos_r8(real(z))*sinh_r8(aimag(z)))
+  end function sin_c8
+
+  pure elemental function cos_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = whole(cos_r8(real(z))*cosh_r8(aimag(z)), -sin_r8(real(z))*sinh_r8(aimag(z)))
+  end function cos_c8
+
+  pure elemental function sinh_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = whole(sinh_r8(real(z))*cos_r8(aimag(z)), cosh_r8(real(z))*sin_r8(aimag(z)))
+  end function sinh_c8
+
+  pure elemental function cosh_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = whole(cosh_r8(real(z))*cos_r8(aimag(z)), sinh_r8(real(z))*sin_r8(aimag(z)))
+  end function cosh_c8
+
+  pure elemental function tanh_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    real(real64) :: t, s, c, below
+    if (abs(real(z)) > 22) then
+      s = exp_r8(-abs(real(z)))
+      w = whole(sign(1.0_real64, real(z)), 4*sin_r8(aimag(z))*cos_r8(aimag(z))*s*s)
+      return
+    end if
+    t = tan_r8(aimag(z))
+    s = sinh_r8(real(z))
+    c = cosh_r8(real(z))
+    below = 1 + (t*tanh_r8(real(z)))**2
+    w = whole((1 + t*t)*(s/c)/below, t/(c*c)/below)
+    if (abs(t) > 1.0e8_real64) w = whole(c/s, 1/(t*s*s))
+  end function tanh_c8
+
+  pure elemental function tan_c8(z) result(w)        ! -i tanh(i z)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = tanh_c8(whole(-aimag(z), real(z)))
+    w = whole(aimag(w), -real(w))
+  end function tan_c8
+
+  pure elemental function asinh_c8(z) result(w)      ! -i asin(i z)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    w = asin_c8(whole(-aimag(z), real(z)))
+    w = whole(aimag(w), -real(w))
+  end function asinh_c8
+
+  pure elemental function asin_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w, a, b
+    if (abs(aimag(z)) <= 0 .and. abs(real(z)) <= 1) then
+      w = whole(asin_r8(real(z)), aimag(z))
+      return
+    end if
+    a = sqrt_c8(whole(1 - real(z), -aimag(z)))
+    b = sqrt_c8(whole(1 + real(z), aimag(z)))
+    w = whole(atan2_r8(real(z), real(a)*real(b) - aimag(a)*aimag(b)), asinh_r8(real(b)*(-aimag(a)) + aimag(b)*real(a)))
+    w = whole(real(w), sign(aimag(w), aimag(z)))
+  end function asin_c8
+
+  pure elemental function acos_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w, a, b
+    if (abs(aimag(z)) <= 0 .and. abs(real(z)) <= 1) then
+      w = whole(acos_r8(real(z)), -aimag(z))
+      return
+    end if
+    a = sqrt_c8(whole(1 - real(z), -aimag(z)))
+    b = sqrt_c8(whole(1 + real(z), aimag(z)))
+    w = whole(2*atan2_r8(real(a), real(b)), asinh_r8(real(b)*aimag(a) - aimag(b)*real(a)))
+  end function acos_c8
+
+  pure elemental function acosh_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w, a, b
+    if (abs(aimag(z)) <= 0 .and. real(z) >= 1) then
+      w = whole(acosh_r8(real(z)), aimag(z))
+      return
+    end if
+    a = sqrt_c8(whole(real(z) - 1, aimag(z)))
+    b = sqrt_c8(whole(real(z) + 1, aimag(z)))
+    w = whole(asinh_r8(real(a)*real(b) + aimag(a)*aimag(b)), 2*atan2_r8(aimag(a), real(b)))
+  end function acosh_c8
+
+  pure elemental function atanh_c8(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
+    real(real64) :: x, y, above, below
+    x = abs(real(z))
+    y = aimag(z)
+    if (x > 1.0e150_real64 .or. abs(y) > 1.0e150_real64) then
+      w = whole(0.0_real64, sign(1.5707963267948966_real64, y))
+    else
+      above = 4*x
+      below = (1 - x)**2 + y*y
+      w = whole(0.25_real64*log_of_one_plus(above/below), 0.5_real64*atan2_r8(2*y, value(exact_product(1 - x, 1 + x) + (-y*y))))
+    end if
+    w = whole(sign(real(w), real(z)), aimag(w))
+  end function atanh_c8
+
+  pure elemental function log_of_one_plus(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = x
+    if (x > 1.0e-17_real64 .and. x <= huge(x)) y = value(log_pair(exact_sum(1.0_real64, x)))
+  end function log_of_one_plus
+
+  pure elemental function atan_c8(y) result(w)       ! -i atanh(i z)
+    complex(real64), intent(in) :: y
+    complex(real64) :: w
+    w = atanh_c8(whole(-aimag(y), real(y)))
+    w = whole(aimag(w), -real(w))
+  end function atan_c8
+
+  pure elemental function quotient_c8(a, b) result(w)
+    complex(real64), intent(in) :: a, b
+    complex(real64) :: w
+    integer(int64) :: up, down
+    real(real64) :: largest, x, y
+    largest = max(abs(real(b)), abs(aimag(b)))
+    if (largest > 1.0e-140_real64 .and. largest < 1.0e140_real64 .and. &
+        max(abs(real(a)), abs(aimag(a))) < 1.0e140_real64 .and. max(abs(real(a)), abs(aimag(a))) > 1.0e-140_real64) then
+      w = plain_quotient(a, b)
+    else if (largest <= 0 .or. .not. largest <= huge(largest)) then
+      w = whole(real(a)/largest, aimag(a)/largest)   ! infinite, 0 or not a number
+      if (largest <= 0) w = whole(real(a)/abs(real(b)), aimag(a)/abs(real(b)))
+    else
+      down = -exponent_r8(largest)
+      up = 0
+      if (max(abs(real(a)), abs(aimag(a))) <= huge(largest)) up = -exponent_r8(max(abs(real(a)), abs(aimag(a))))
+      w = plain_quotient(whole(scale_r8(real(a), up), scale_r8(aimag(a), up)), &
+                         whole(scale_r8(real(b), down), scale_r8(aimag(b), down)))
+      x = scale_r8(real(w), down - up)
+      y = scale_r8(aimag(w), down - up)
+      w = whole(x, y)
+    end if
+  end function quotient_c8
+
+  pure elemental function plain_quotient(a, b) result(w)
+    complex(real64), intent(in) :: a, b
+    complex(real64) :: w
+    real(real64) :: square
+    square = real(b)*real(b) + aimag(b)*aimag(b)
+    w = whole((real(a)*real(b) + aimag(a)*aimag(b))/square, (aimag(a)*real(b) - real(a)*aimag(b))/square)
+  end function plain_quotient
+
+  pure elemental function power_c8_i8(z, n) result(w)
+    complex(real64), intent(in) :: z
+    integer(int64), intent(in) :: n
+    complex(real64) :: w, square
+    integer(int64) :: rest
+    w = (1.0_real64, 0.0_real64)
+    square = z
+    rest = abs(n)
+    do while (rest > 0)
+      if (btest(rest, 0)) w = w*square
+      rest = shiftr(rest, 1)
+      if (rest > 0) square = square*square
+    end do
+    if (n < 0) w = quotient_c8((1.0_real64, 0.0_real64), w)
+  end function power_c8_i8
+
+  pure elemental function power_c8_c8(z, p) result(w)
+    complex(real64), intent(in) :: z, p
+    complex(real64) :: w
+    if (abs(real(z)) <= 0 .and. abs(aimag(z)) <= 0) then
+      w = (0.0_real64, 0.0_real64)
+      if (abs(real(p)) <= 0 .and. abs(aimag(p)) <= 0) w = (1.0_real64, 0.0_real64)
+    else
+      w = exp_c8(p*log_c8(z))
+    end if
+  end function power_c8_c8
+
+end module fortrt_complex

@@ -4,7 +4,8 @@ module fortrt_system
   use fortrt_boxes, only: address_of
   implicit none
   private
-  public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error
+  public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
+            call_system
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -23,6 +24,12 @@ module fortrt_system
   integer :: last_error = 0                          !! number of the system, 0: none
 
 contains
+
+  subroutine call_system(number, a, b, c, result)   !! any call with up to three arguments
+    integer(int64), intent(in) :: number, a, b, c
+    integer(int64), intent(out) :: result
+    call fortrt_system_call(number, a, b, c, 0_int64, 0_int64, 0_int64, result)
+  end subroutine call_system
 
   subroutine system(number, a, b, c, result)
     integer(int64), intent(in) :: number, a, b, c
