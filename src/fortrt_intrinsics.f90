@@ -2,12 +2,11 @@
 !> first argument: _i8 integers with 64 bits, _r8 reals with 64 bits, _t texts, _any arrays of any type.
 module fortrt_intrinsics
   use, intrinsic :: iso_fortran_env, only: int64, real64
-  use fortrt_stop, only: fail
   implicit none
   private
   public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, &
             aint_r8, anint_r8, nint_r8, dim_i8, dim_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
-            adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, split_t, index_t
+            adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
 
 contains
 
@@ -138,23 +137,6 @@ contains
     integer :: place
     place = find_letter(string, set, back, .false.)
   end function verify_t
-
-  !> pos goes to the next character of set behind it, or in front of it
-  subroutine split_t(string, set, pos, back)
-    character(len=*), intent(in) :: string, set
-    integer, intent(inout) :: pos
-    logical, intent(in), optional :: back
-    integer :: step
-    step = 1
-    if (present(back)) step = merge(-1, 1, back)
-    if (pos + step < merge(1, 0, step > 0) .or. pos + step > len(string) + 1) call fail('the position is outside of the text')
-    do
-      pos = pos + step
-      if (pos < 1 .or. pos > len(string)) exit
-      if (scan(string(pos:pos), set) > 0) exit
-    end do
-    pos = min(max(pos, 0), len(string) + 1)
-  end subroutine split_t
 
   pure function find_letter(string, set, back, is_member) result(place)
     character(len=*), intent(in) :: string, set

@@ -1,11 +1,10 @@
 !> Operations on texts of kind 4. A character has 4 bytes, the first one is the lowest. The arguments are the bytes
 !> of the texts, so their lengths are multiples of 4. Places count characters, as in the language.
 module fortrt_wide_texts
-  use fortrt_stop, only: fail
   implicit none
   private
   public :: assign_wide, compare_wide, trimmed_wide, widen, narrow, code_at, put_code, encode, decode, &
-            adjustl_w, adjustr_w, scan_w, verify_w, index_w, split_w
+            adjustl_w, adjustr_w, scan_w, verify_w, index_w
 
 contains
 
@@ -211,23 +210,6 @@ contains
       end if
     end do
   end function find_code
-
-  !> pos goes to the next character of set behind it, or in front of it
-  subroutine split_w(string, set, pos, back)
-    character(len=*), intent(in) :: string, set
-    integer, intent(inout) :: pos
-    logical, intent(in), optional :: back
-    integer :: step
-    step = 1
-    if (present(back)) step = merge(-1, 1, back)
-    if (pos + step < merge(1, 0, step > 0) .or. pos + step > len(string)/4 + 1) call fail('the position is outside of the text')
-    do
-      pos = pos + step
-      if (pos < 1 .or. pos > len(string)/4) exit
-      if (find_code(string(4*pos - 3:4*pos), set, .false., .true.) > 0) exit
-    end do
-    pos = min(max(pos, 0), len(string)/4 + 1)
-  end subroutine split_w
 
   pure function index_w(string, substring, back) result(place)
     character(len=*), intent(in) :: string, substring
