@@ -4,7 +4,7 @@ module fortrt_temporaries
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: mark, take, release
+  public :: mark, take, release, end_later, count_ends, object_to_end, procedure_to_end, drop_ends
 
   interface
     subroutine fortrt_take_memory(bytes, address)
@@ -24,6 +24,10 @@ module fortrt_temporaries
   integer(int64) :: start(piece_limit), size_of(piece_limit)
   integer(int64) :: top = 0                          ! the first free byte
   integer :: pieces = 0
+
+  ! Values with a final procedure that end with the statement: the addresses of the object and of the procedure
+  integer(int64), allocatable :: object(:), procedure_for(:)
+  integer(int64) :: ends = 0
 
 contains
 
@@ -69,5 +73,48 @@ contains
     top = place
     if (pieces == 1 .and. place == 0) top = start(1)
   end subroutine release
+
+  subroutine end_later(address, procedure_address)
+    integer(int64), value :: address, procedure_address
+    integer(int64), allocatable :: more(:)
+    integer(int64) :: places
+    places = 0
+    if (allocated(object)) places = size(object, kind=int64)
+    if (ends == places) then
+      places = max(2*places, 16_int64)
+      allocate (more(places))
+      if (ends > 0) more(1:ends) = object(1:ends)
+      call move_alloc(more, object)
+      allocate (more(places))
+      if (ends > 0) more(1:ends) = procedure_for(1:ends)
+      call move_alloc(more, procedure_for)
+    end if
+    ends = ends + 1
+    object(ends) = address
+    procedure_for(ends) = procedure_address
+  end subroutine end_later
+
+  function count_ends() result(count)
+    integer(int64) :: count
+    count = ends
+  end function count_ends
+
+  function object_to_end(number) result(address)
+    integer(int64), value :: number
+    integer(int64) :: address
+    address = object(number)
+  end function object_to_end
+
+  function procedure_to_end(number) result(address)
+    integer(int64), value :: number
+    integer(int64) :: address
+    address = procedure_for(number)
+  end function procedure_to_end
+
+  !> All but the first ones
+  subroutine drop_ends(count)
+    integer(int64), value :: count
+    ends = count
+  end subroutine drop_ends
 
 end module fortrt_temporaries
