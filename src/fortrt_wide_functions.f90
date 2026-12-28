@@ -2,7 +2,6 @@
 !> kind 16.
 module fortrt_wide_functions
   use, intrinsic :: iso_fortran_env, only: int32, int64, real64
-  use fortrt_elementary, only: log_r8
   use fortrt_mathematics, only: atan_r8
   implicit none
   private
@@ -33,6 +32,8 @@ module fortrt_wide_functions
                           euler_gamma = 0.5772156649015328606065120900824024310422_r16, &
                           half_log_2pi = 0.9189385332046727417803297364056176398614_r16, &
                           two_by_root_pi = 1.128379167095512573896158903121545171688_r16
+  real(r16), parameter :: log_of_five_quarters = 0.223143551314209755766295090309834503374601086_r16, &
+                          log_of_25_parts_of_32 = -0.246860077931525797884641940838507561326297963_r16
   real(r16), parameter :: inverse(40) = [ &
     1.000000000000000000000000000000000000000_r16, 0.5000000000000000000000000000000000000000_r16, &
     0.3333333333333333333333333333333333333333_r16, 0.2500000000000000000000000000000000000000_r16, &
@@ -467,26 +468,34 @@ contains
     y = scale_r16(y, k)
   end function exp_r16
 
-  pure elemental recursive function log_plus_1(x) result(y)    ! log(1 + x) without a loss of digits
+  pure elemental function log_plus_1(x) result(y)              ! log(1 + x) without a loss of digits
+    real(r16), intent(in) :: x
+    real(r16) :: y, one_more
+    if (abs(x) < 0.1_r16) then
+      y = log_near_1(x)
+      return
+    end if
+    one_more = 1 + x
+    y = log_r16(one_more)
+    if (abs(x) < 1) y = y + (x - (one_more - 1))/one_more      ! what the sum has lost
+  end function log_plus_1
+
+  pure elemental function log_near_1(x) result(y)              ! log(1 + x), abs(x) < 0.16
     real(r16), intent(in) :: x
     real(r16) :: y, s, square
     integer :: n
-    if (abs(x) > 0.1_r16) then
-      y = log_r16(1 + x)
-      return
-    end if
     s = x/(2 + x)
     square = s*s
     y = 0
-    do n = 27, 1, -2
+    do n = 29, 1, -2
       y = inverse(n) + square*y
     end do
     y = 2*s*y
-  end function log_plus_1
+  end function log_near_1
 
-  pure elemental recursive function log_r16(x) result(y)
+  pure elemental function log_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, m, e
+    real(r16) :: y, m
     integer :: k
     if (.not. x > 0 .or. .not. x <= huge(x)) then
       y = x
@@ -500,12 +509,12 @@ contains
       m = 2*m
       k = k - 1
     end if
-    if (abs(m - 1) < 0.1_r16) then
-      y = log_plus_1(m - 1)
+    if (m > 1.1_r16) then
+      y = log_of_five_quarters + log_near_1((m - 1.25_r16)/1.25_r16)
+    else if (m < 0.9_r16) then
+      y = log_of_25_parts_of_32 + log_near_1((m - 0.78125_r16)/0.78125_r16)
     else
-      y = log_r8(real(m, real64))
-      e = exp_r16(y)
-      y = y + 2*(m - e)/(m + e)
+      y = log_near_1(m - 1)
     end if
     y = k*ln2_first + (y + k*ln2_rest)
   end function log_r16
