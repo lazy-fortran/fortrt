@@ -8,6 +8,7 @@ module fortrt_transfer
                          long_limit
   use fortrt_number, only: read_number, write_number
   use fortrt_stop, only: fail
+  use fortrt_wide_texts, only: code_at, put_code, encode, decode
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, read_wide
   use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
                           read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
@@ -15,8 +16,8 @@ module fortrt_transfer
                           a_direct, a_stream
   implicit none
   private
-  public :: begin, set_number, set_text, set_internal, set_format, wants_defined, open_defined, close_defined, start,  item, items, get_number, get_text, finish, finish_program
-  public :: state, now, o_write, b_character, b_kind_10, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
+  public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, close_defined, start,  item, items, get_number, get_text, finish, finish_program
+  public :: state, now, o_write, b_character, b_wide_text, b_kind_10, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
             integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
 
   interface
@@ -38,6 +39,7 @@ module fortrt_transfer
                         s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43
   integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
   integer, parameter :: b_kind_10 = 10               ! is added to b_real and b_complex
+  integer, parameter :: b_wide_text = 15             ! a text of kind 4
   integer, parameter :: h_error = 1, h_end = 2, h_record = 4                 ! bits of s_handled
 
   integer, parameter :: depth_limit = 20
@@ -65,6 +67,7 @@ module fortrt_transfer
     logical :: has_child = .false., is_child = .false.
     ! An internal unit
     integer(int64) :: address = 0, element_bytes = 0, step = 0, elements = 0, element = 0
+    logical :: is_wide = .false.                     ! of kind 4. Its line is UTF-8
     ! The format
     character(len=:), allocatable :: format
     integer :: at = 0, depth = 0, revert_to = 0
@@ -83,6 +86,7 @@ module fortrt_transfer
     ! open, close, inquire
     character(len=:), allocatable :: file
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
+    logical :: is_utf8 = .false.
     integer(int64) :: record_bytes = 0
     logical :: exists = .false.
   end type transfer_record
@@ -185,6 +189,8 @@ contains
       state(now)%has_pad = letter /= 'N'
     case (s_sign)
       state(now)%mode%has_plus = letter == 'P'
+    case (s_round)
+      state(now)%mode%rounding = letter
     case (s_file)
       state(now)%file = trim(text)
     case (s_status)
@@ -199,6 +205,8 @@ contains
     case (s_action)
       state(now)%action = letter
       if (large_text(text) == 'READWRITE') state(now)%action = 'B'
+    case (s_encoding)
+      state(now)%is_utf8 = letter == 'U'
     end select
   end subroutine set_text
 
@@ -233,6 +241,12 @@ contains
     if (box%rank > 0) state(now)%step = box%dimension(stride, 1)
     state(now)%element = 0
   end subroutine set_internal
+
+  subroutine set_wide_internal(box)
+    type(fortrt_box), intent(in) :: box
+    call set_internal(box)
+    state(now)%is_wide = .true.
+  end subroutine set_wide_internal
 
   subroutine set_format(box)                         ! the elements of an array behind each other
     type(fortrt_box), intent(in) :: box
@@ -416,6 +430,7 @@ contains
       call new_unit(u)
       if (u == 0) call fail('too many units')
       state(now)%u = u
+      unit(u)%is_utf8 = state(now)%is_wide
       call start_line(u)
     else
       if (.not. state(now)%has_number) then
@@ -428,6 +443,7 @@ contains
       if (state(now)%status /= 0) return
       state(now)%mode%has_comma = state(now)%mode%has_comma .or. unit(u)%has_comma
       state(now)%mode%has_plus = state(now)%mode%has_plus .or. unit(u)%has_plus
+      if (state(now)%mode%rounding == ' ') state(now)%mode%rounding = unit(u)%rounding
       state(now)%mode%has_zeros = state(now)%mode%has_zeros .or. unit(u)%has_zeros
       state(now)%has_pad = state(now)%has_pad .and. unit(u)%has_pad
       if (.not. state(now)%has_delimiter) then
@@ -511,6 +527,11 @@ contains
       from = state(now)%address + state(now)%element*state(now)%step
       state(now)%element = state(now)%element + 1
       call need(u, int(state(now)%element_bytes))
+      if (state(now)%is_wide) then
+        call put_wide_text(from, state(now)%element_bytes)
+        unit(u)%position = 0
+        return
+      end if
       call fortrt_copy_memory(address_of(unit(u)%line), from, state(now)%element_bytes)
       unit(u)%length = int(state(now)%element_bytes)
       return
@@ -547,6 +568,12 @@ contains
         call set_error(-1, 'End of file')
         return
       end if
+      if (state(now)%is_wide) then
+        call end_wide_element(state(now)%address + state(now)%element*state(now)%step)
+        state(now)%element = state(now)%element + 1
+        call start_line(u)
+        return
+      end if
       if (unit(u)%length > state(now)%element_bytes) then
         call set_error(-2, 'End of record')
         unit(u)%length = int(state(now)%element_bytes)
@@ -575,6 +602,73 @@ contains
       call write_line(u, .true.)
     end if
   end subroutine end_line
+
+  subroutine end_wide_element(to)                    ! the line of UTF-8 as a text of kind 4
+    integer(int64), intent(in) :: to
+    integer :: u, at
+    integer(int64) :: i, code
+    u = state(now)%u
+    at = 0
+    do i = 0, state(now)%element_bytes - 1, 4
+      code = 32
+      if (at < unit(u)%length) call next_code(at, code)
+      call store_integer(code, 4_int64, to + i)
+    end do
+    if (at < unit(u)%length) call set_error(-2, 'End of record')
+  end subroutine end_wide_element
+
+  subroutine next_code(at, code)                     ! at: bytes of the line in front of the character
+    integer, intent(inout) :: at
+    integer(int64), intent(out) :: code
+    integer :: u, value, count
+    u = state(now)%u
+    if (unit(u)%is_utf8) then
+      call decode(unit(u)%line(1:unit(u)%length), at + 1, value, count)
+      if (count == 0) then
+        call set_error(5011, 'Invalid UTF-8 encoding')
+        count = 1
+      end if
+    else
+      value = ichar(unit(u)%line(at + 1:at + 1))
+      count = 1
+    end if
+    code = value
+    at = at + count
+  end subroutine next_code
+
+  !> A text of kind 4 as the unit wants it: UTF-8, or bytes with question marks for what does not fit
+  subroutine put_wide_text(address, bytes)
+    integer(int64), intent(in) :: address, bytes
+    integer(int64) :: i, code
+    character(len=4) :: letters
+    integer :: count
+    do i = 0, bytes - 1, 4
+      code = integer_at(address + i, 4_int64)
+      if (unit(state(now)%u)%is_utf8) then
+        call encode(int(code), letters, count)
+      else
+        if (code < 0 .or. code > 255) code = 63
+        letters(1:1) = char(int(code))
+        count = 1
+      end if
+      call put(letters(1:count))
+    end do
+  end subroutine put_wide_text
+
+  subroutine put_usual_text(address, bytes)
+    integer(int64), intent(in) :: address, bytes
+    integer(int64) :: i
+    character(len=4) :: letters
+    integer :: count
+    if (.not. state(now)%is_wide) then
+      call put_memory(address, bytes)
+      return
+    end if
+    do i = 0, bytes - 1
+      call encode(int(iand(integer_at(address + i, 1_int64), 255_int64)), letters, count)
+      call put(letters(1:count))
+    end do
+  end subroutine put_usual_text
 
   subroutine fill_line(length)                       ! with blanks
     integer, intent(in) :: length
@@ -649,7 +743,7 @@ contains
     state(now)%values = state(now)%values + 1
     if (.not. state(now)%has_format) then
       call copy_bytes(bytes, address)
-    else if (base > b_kind_10) then
+    else if (base > b_kind_10 .and. base /= b_wide_text) then
       call formatted_item(base - b_kind_10, bytes/16*10, address)
     else
       call formatted_item(base, bytes, address)
@@ -878,7 +972,11 @@ contains
         if (state(now)%operation == o_write) call put(state(now)%format(state(now)%at:state(now)%at + count - 1))
         state(now)%at = state(now)%at + count
       case ('X')
-        unit(u)%position = unit(u)%position + max(count, 1)
+        if (unit(u)%is_utf8 .and. state(now)%operation == o_read) then
+          call skip_characters(max(count, 1))
+        else
+          unit(u)%position = unit(u)%position + max(count, 1)
+        end if
       case ('/')
         do value = 1, max(count, 1)
           call end_line()
@@ -898,7 +996,8 @@ contains
       case ('S')
         state(now)%mode%has_plus = here() == 'P'
         if (here() == 'P' .or. here() == 'S') state(now)%at = state(now)%at + 1
-      case ('R')                                     ! RU, RD, RZ, RN, RC, RP: rounding is always to the nearest
+      case ('R')                                     ! RU, RD, RZ, RN, RC, RP
+        state(now)%mode%rounding = here()
         state(now)%at = state(now)%at + 1
       case ('L')
         if (here() == 'Z' .or. here() == 'P') then   ! LZ, LZP, LZS
@@ -1038,7 +1137,7 @@ contains
     if (state(now)%status /= 0) return
     edit = state(now)%edit
     base = given
-    if (edit%letter == 'A') base = b_character       ! old programs keep texts in numbers
+    if (edit%letter == 'A' .and. base /= b_wide_text) base = b_character       ! old programs keep texts in numbers
     if (edit%letter == 'G') then
       select case (base)
       case (b_integer)
@@ -1048,7 +1147,7 @@ contains
       case (b_logical)
         edit%letter = 'L'
         if (edit%width <= 0) edit%width = 1
-      case (b_character)
+      case (b_character, b_wide_text)
         edit%letter = 'A'
         if (edit%width == 0) edit%width = -1
       end select
@@ -1058,7 +1157,7 @@ contains
       call set_error(5006, no_procedure)
       return
     end if
-    if (letter == 'A' .and. base /= b_character .or. letter == 'L' .and. base /= b_logical .or. &
+    if (letter == 'A' .and. base /= b_character .and. base /= b_wide_text .or. letter == 'L' .and. base /= b_logical .or. &
         letter == 'I' .and. base /= b_integer .or. index('FEDNSXG', letter) > 0 .and. base /= b_real) then
       call set_error(5011, 'the descriptor '//letter//' does not fit to the type of the value')
       return
@@ -1074,12 +1173,14 @@ contains
     integer :: n, i
     select case (edit%letter)
     case ('A')
-      do i = 1, edit%width - int(bytes)
+      n = int(bytes)
+      if (base == b_wide_text) n = n/4
+      do i = 1, edit%width - n
         call put(' ')
       end do
-      n = int(bytes)
       if (edit%width >= 0) n = min(n, edit%width)
-      call put_memory(address, int(n, int64))
+      if (base == b_wide_text) call put_wide_text(address, 4_int64*n)
+      if (base /= b_wide_text) call put_usual_text(address, int(n, int64))
       return
     case ('L')
       do i = 1, edit%width - 1
@@ -1141,7 +1242,10 @@ contains
     integer(int64) :: value, high
     integer :: n, width, i, u, p
     logical :: ok
-    if (edit%letter == 'A') then
+    if (edit%letter == 'A' .and. (base == b_wide_text .or. unit(state(now)%u)%is_utf8)) then
+      call read_characters(edit%width, base, bytes, address)
+      return
+    else if (edit%letter == 'A') then
       u = state(now)%u
       p = unit(u)%position
       width = edit%width
@@ -1181,6 +1285,87 @@ contains
     end select
     if (.not. ok .and. state(now)%status == 0) call set_error(5010, 'the text is no value of this type')
   end subroutine read_field
+
+  !> The last characters of a field, each one with 1 or 4 bytes in the value
+  subroutine read_characters(given, base, bytes, address)
+    integer, intent(in) :: given, base
+    integer(int64), intent(in) :: bytes, address
+    integer(int64) :: code, step
+    integer :: count, width, i, u, p
+    u = state(now)%u
+    p = unit(u)%position
+    step = 1
+    if (base == b_wide_text) step = 4
+    count = int(bytes/step)
+    width = given
+    if (width < 0) width = count
+    call fill_text(address, bytes, step)
+    do i = 1, width
+      if (p >= unit(u)%length) then
+        if (.not. state(now)%advances .or. .not. state(now)%has_pad) call set_error(-2, 'End of record')
+        p = p + width - i + 1
+        exit
+      end if
+      call next_code(p, code)
+      state(now)%size = state(now)%size + 1
+      if (i > width - count) call store_code(address, step, int(i - max(width - count, 0) - 1, int64), code)
+    end do
+    unit(u)%position = p
+  end subroutine read_characters
+
+  subroutine skip_characters(count)
+    integer, intent(in) :: count
+    integer :: u, i, p
+    integer(int64) :: code
+    u = state(now)%u
+    p = unit(u)%position
+    do i = 1, count
+      if (p < unit(u)%length) then
+        call next_code(p, code)
+      else
+        p = p + 1
+      end if
+    end do
+    unit(u)%position = p
+  end subroutine skip_characters
+
+  subroutine store_code(address, step, i, code)      ! step: bytes of a character
+    integer(int64), intent(in) :: address, step, i, code
+    integer(int64) :: value
+    value = code
+    if (step == 1 .and. code > 255) value = 63
+    call store_integer(value, step, address + i*step)
+  end subroutine store_code
+
+  subroutine fill_text(address, bytes, step)
+    integer(int64), intent(in) :: address, bytes, step
+    integer(int64) :: i
+    do i = 0, bytes/step - 1
+      call store_code(address, step, i, 32_int64)
+    end do
+  end subroutine fill_text
+
+  !> A value of a list
+  subroutine store_wide_text(text, address, bytes)
+    character(len=*), intent(in) :: text
+    integer(int64), intent(in) :: address, bytes
+    integer(int64) :: i
+    integer :: at, code, count
+    call fill_text(address, bytes, 4_int64)
+    at = 1
+    do i = 0, bytes/4 - 1
+      if (at > len(text)) exit
+      code = ichar(text(at:at))
+      count = 1
+      if (unit(state(now)%u)%is_utf8) call decode(text, at, code, count)
+      if (count == 0) then
+        call set_error(5011, 'Invalid UTF-8 encoding')
+        return
+      end if
+      call store_code(address, 4_int64, i, int(code, int64))
+      at = at + count
+    end do
+  end subroutine store_wide_text
 
   subroutine fill_memory(address, bytes)             ! with blanks
     integer(int64), intent(in) :: address, bytes
@@ -1370,13 +1555,17 @@ contains
     type(edit_record) :: edit
     integer :: n, width
     logical :: is_plain_text
-    is_plain_text = base == b_character .and. state(now)%delimiter == ' '
+    is_plain_text = (base == b_character .or. base == b_wide_text) .and. state(now)%delimiter == ' '
     if (.not. (is_plain_text .and. state(now)%is_behind_text) .and. .not. state(now)%is_group) call put(' ')
     state(now)%is_behind_text = is_plain_text
     select case (base)
     case (b_character)
-      if (is_plain_text) call put_memory(address, bytes)
-      if (.not. is_plain_text) call put_delimited(bytes, address)
+      if (is_plain_text) call put_usual_text(address, bytes)
+      if (.not. is_plain_text) call put_delimited(bytes, address, 1_int64)
+      return
+    case (b_wide_text)
+      if (is_plain_text) call put_wide_text(address, bytes)
+      if (.not. is_plain_text) call put_delimited(bytes, address, 4_int64)
       return
     case (b_logical)
       if (integer_at(address, bytes) /= 0) call put('T')
@@ -1408,15 +1597,14 @@ contains
     if (bytes == 16) width = 45
   end function list_width
 
-  subroutine put_delimited(bytes, address)           ! 'it''s'
-    integer(int64), intent(in) :: bytes, address
+  subroutine put_delimited(bytes, address, step)     ! 'it''s'. step: bytes of a character
+    integer(int64), intent(in) :: bytes, address, step
     integer(int64) :: i
-    character(len=1) :: letter
     call put(state(now)%delimiter)
-    do i = 0, bytes - 1
-      letter = achar(int(iand(integer_at(address + i, 1_int64), 255_int64)))
-      call put(letter)
-      if (letter == state(now)%delimiter) call put(letter)
+    do i = 0, bytes - 1, step
+      if (step == 1) call put_usual_text(address + i, step)
+      if (step == 4) call put_wide_text(address + i, step)
+      if (integer_at(address + i, step) == ichar(state(now)%delimiter)) call put(state(now)%delimiter)
     end do
     call put(state(now)%delimiter)
   end subroutine put_delimited
@@ -1557,6 +1745,7 @@ contains
       call read_quoted(letter)
     else if (base == b_complex) then
       call read_until(')')
+      if (.not. is_separator(next_letter())) state(now)%value = ''
     else if (base == b_character .and. state(now)%is_group) then
       call set_error(5010, 'a text of a namelist needs quotes')
     else
@@ -1609,7 +1798,8 @@ contains
     character(len=20) :: text
     character(len=1) :: separator
     state(now)%list_items = state(now)%list_items + 1
-    call read_value(base)
+    if (base == b_wide_text) call read_value(b_character)
+    if (base /= b_wide_text) call read_value(base)
     if (state(now)%status /= 0 .or. state(now)%is_null) return
     n = min(len(state(now)%value), len(field))
     ok = .true.
@@ -1617,6 +1807,8 @@ contains
     case (b_character)
       call fill_memory(address, bytes)
       call fortrt_copy_memory(address, address_of(state(now)%value), min(len(state(now)%value, int64), bytes))
+    case (b_wide_text)
+      call store_wide_text(state(now)%value, address, bytes)
     case (b_logical)
       call read_logical(state(now)%value, value, ok)
       if (ok) call store_integer(value, bytes, address)
@@ -1796,8 +1988,10 @@ contains
     integer, intent(in) :: u
     unit(u)%has_comma = state(now)%mode%has_comma
     unit(u)%has_plus = state(now)%mode%has_plus
+    unit(u)%rounding = state(now)%mode%rounding
     unit(u)%has_zeros = state(now)%mode%has_zeros
     unit(u)%has_pad = state(now)%has_pad
+    unit(u)%is_utf8 = state(now)%is_utf8
     unit(u)%delimiter = state(now)%delimiter
     unit(u)%has_delimiter = state(now)%has_delimiter
   end subroutine set_modes
@@ -2005,6 +2199,7 @@ contains
       if (unit(u)%has_plus) text = 'PLUS'
     case (s_encoding)
       text = 'DEFAULT'
+      if (unit(u)%is_utf8) text = 'UTF-8'
     case (s_asynchronous)
       text = 'NO'
     end select

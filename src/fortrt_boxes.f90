@@ -228,6 +228,10 @@ contains
     type(fortrt_box), intent(inout) :: target
     character(len=*), intent(in), target :: text
     integer(int64) :: address
+    if (target%address /= 0 .and. target%length == len(text, int64)) then
+      if (address_of(text) /= target%address) call fortrt_copy_memory(target%address, address_of(text), target%length)
+      return
+    end if
     call fortrt_take_memory(len(text, int64), address)
     call fortrt_copy_memory(address, address_of(text), len(text, int64))
     if (target%address /= 0) call fortrt_give_memory(target%length, target%address)

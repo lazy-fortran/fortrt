@@ -3,7 +3,7 @@
 module fortrt_strings
   implicit none
   private
-  public :: assign, compare, find, trimmed
+  public :: assign, compare, find, trimmed, fill_highest
 
 contains
 
@@ -72,5 +72,14 @@ contains
     end do
     length = 0
   end function trimmed
+
+  !> minval of no texts at all
+  subroutine fill_highest(text)
+    character(len=*), intent(out) :: text
+    integer :: i
+    do i = 1, len(text)
+      text(i:i) = char(255)
+    end do
+  end subroutine fill_highest
 
 end module fortrt_strings
