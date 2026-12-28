@@ -15,7 +15,7 @@ module fortrt_omp_lib
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, default_allocator, allocated_memory, &
              alignment_of, is_there
 
-  integer, parameter :: openmp_version = 201511
+  integer, parameter :: openmp_version = 202111
   integer, parameter :: omp_lock_kind = int32, omp_nest_lock_kind = int64, omp_sched_kind = int32
   integer, parameter :: omp_proc_bind_kind = int32, omp_lock_hint_kind = int32, omp_sync_hint_kind = int32
   integer, parameter :: omp_pause_resource_kind = int32, omp_depend_kind = 2*int64, omp_event_handle_kind = int64
