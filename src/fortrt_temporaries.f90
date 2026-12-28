@@ -1,6 +1,8 @@
 !> Memory for values that live until a statement ends. The compiler marks the place
 !> in front of the statement and releases everything behind it at its end.
+!> Each thread has its own.
 module fortrt_temporaries
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
@@ -16,105 +18,134 @@ module fortrt_temporaries
       import :: int64
       integer(int64), intent(in) :: bytes, address
     end subroutine fortrt_give_memory
+    subroutine fortrt_thread_memory(address)         ! 768 bytes that begin with zeros
+      import :: c_ptr
+      type(c_ptr), intent(out) :: address
+    end subroutine fortrt_thread_memory
   end interface
 
   ! Each piece has at least twice the size of the one before
-  integer, parameter :: piece_limit = 60
+  integer, parameter :: piece_limit = 30
   integer(int64), parameter :: first_size = 65536
-  integer(int64) :: start(piece_limit), size_of(piece_limit)
-  integer(int64) :: top = 0                          ! the first free byte
-  integer :: pieces = 0
-
-  ! Values with a final procedure that end with the statement: the addresses of the object and of the procedure
-  integer(int64), allocatable :: object(:), procedure_for(:)
-  integer(int64) :: ends = 0
+  type :: thread_record
+    integer(int64) :: start(piece_limit) = 0, size_of(piece_limit) = 0
+    integer(int64) :: top = 0                        ! the first free byte
+    integer(int64) :: pieces = 0
+    ! Values with a final procedure that end with the statement: the addresses of the object and of the procedure
+    integer(int64), allocatable :: object(:), procedure_for(:)
+    integer(int64) :: ends = 0
+  end type thread_record
 
 contains
 
+  ! A function would give a temporary value, and those need this procedure
+  subroutine find_thread(t)
+    type(thread_record), pointer, intent(out) :: t
+    type(c_ptr) :: address
+    call fortrt_thread_memory(address)
+    call c_f_pointer(address, t)
+  end subroutine find_thread
+
   function mark() result(place)
     integer(int64) :: place
-    place = top
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    place = t%top
   end function mark
 
   !> The address of new memory at a multiple of 16
   function take(bytes) result(address)
     integer(int64), intent(in) :: bytes
     integer(int64) :: address, needed
+    type(thread_record), pointer :: t
+    call find_thread(t)
     needed = iand(max(bytes, 1_int64) + 15, not(15_int64))
-    if (pieces == 0) then
-      call add_piece(needed)
-    else if (top + needed > start(pieces) + size_of(pieces)) then
-      call add_piece(needed)
+    if (t%pieces == 0) then
+      call add_piece(t, needed)
+    else if (t%top + needed > t%start(t%pieces) + t%size_of(t%pieces)) then
+      call add_piece(t, needed)
     end if
-    address = top
-    top = top + needed
+    address = t%top
+    t%top = t%top + needed
   end function take
 
-  subroutine add_piece(needed)
+  subroutine add_piece(t, needed)
+    type(thread_record), intent(inout) :: t
     integer(int64), intent(in) :: needed
     integer(int64) :: bytes
     bytes = first_size
-    if (pieces > 0) bytes = 2*size_of(pieces)
+    if (t%pieces > 0) bytes = 2*t%size_of(t%pieces)
     bytes = max(bytes, needed)
-    pieces = pieces + 1
-    size_of(pieces) = bytes
-    call fortrt_take_memory(bytes, start(pieces))
-    top = start(pieces)
+    t%pieces = t%pieces + 1
+    t%size_of(t%pieces) = bytes
+    call fortrt_take_memory(bytes, t%start(t%pieces))
+    t%top = t%start(t%pieces)
   end subroutine add_piece
 
   !> Everything that was taken since mark gave this place
   subroutine release(place)
     integer(int64), intent(in) :: place
-    do while (pieces > 1)
-      if (place >= start(pieces) .and. place <= start(pieces) + size_of(pieces)) exit
-      call fortrt_give_memory(size_of(pieces), start(pieces))
-      pieces = pieces - 1
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    do while (t%pieces > 0)
+      if (place >= t%start(t%pieces) .and. place <= t%start(t%pieces) + t%size_of(t%pieces)) exit
+      call fortrt_give_memory(t%size_of(t%pieces), t%start(t%pieces))
+      t%pieces = t%pieces - 1
     end do
-    top = place
-    if (pieces == 1 .and. place == 0) top = start(1)
+    t%top = place
   end subroutine release
 
   subroutine end_later(address, procedure_address)
     integer(int64), value :: address, procedure_address
     integer(int64), allocatable :: more(:)
     integer(int64) :: places
+    type(thread_record), pointer :: t
+    call find_thread(t)
     places = 0
-    if (allocated(object)) places = size(object, kind=int64)
-    if (ends == places) then
+    if (allocated(t%object)) places = size(t%object, kind=int64)
+    if (t%ends == places) then
       places = max(2*places, 16_int64)
       allocate (more(places))
-      if (ends > 0) more(1:ends) = object(1:ends)
-      call move_alloc(more, object)
+      if (t%ends > 0) more(1:t%ends) = t%object(1:t%ends)
+      call move_alloc(more, t%object)
       allocate (more(places))
-      if (ends > 0) more(1:ends) = procedure_for(1:ends)
-      call move_alloc(more, procedure_for)
+      if (t%ends > 0) more(1:t%ends) = t%procedure_for(1:t%ends)
+      call move_alloc(more, t%procedure_for)
     end if
-    ends = ends + 1
-    object(ends) = address
-    procedure_for(ends) = procedure_address
+    t%ends = t%ends + 1
+    t%object(t%ends) = address
+    t%procedure_for(t%ends) = procedure_address
   end subroutine end_later
 
   function count_ends() result(count)
     integer(int64) :: count
-    count = ends
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    count = t%ends
   end function count_ends
 
   function object_to_end(number) result(address)
     integer(int64), value :: number
     integer(int64) :: address
-    address = object(number)
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    address = t%object(number)
   end function object_to_end
 
   function procedure_to_end(number) result(address)
     integer(int64), value :: number
     integer(int64) :: address
-    address = procedure_for(number)
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    address = t%procedure_for(number)
   end function procedure_to_end
 
   !> All but the first ones
   subroutine drop_ends(count)
     integer(int64), value :: count
-    ends = count
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    t%ends = count
   end subroutine drop_ends
 
 end module fortrt_temporaries

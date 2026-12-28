@@ -13,6 +13,10 @@ module fortrt_random
   integer(int64) :: state(4) = 0
   logical :: is_seeded = .false.
 
+  ! Seeds are used with the keys of libgfortran, last word first, so that a program gets the numbers it gets from gfortran.
+  integer(int64), parameter :: keys(4) = [int(z'bd0c5b6e50c2df49', int64), int(z'd46061cd46e1df38', int64), &
+    int(z'bb4f4d4ed6103544', int64), int(z'114a583d0756ad39', int64)]
+
 contains
 
   subroutine draw(bits)
@@ -108,18 +112,18 @@ contains
       words = 0
       do i = 1, int(min(put%dimension(extent, 1), 8_int64))
         call copy_bytes(transfer(c_loc(word), 0_int64), put%address + (i - 1)*put%dimension(stride, 1), 4_int64)
-        words(i) = iand(int(word, int64), 4294967295_int64)
+        words(9 - i) = iand(int(word, int64), 4294967295_int64)
       end do
       do i = 1, 4
-        state(i) = ieor(ior(words(2*i - 1), shiftl(words(2*i), 32)), 1234567890123456789_int64*i)
+        state(i) = ieor(ior(words(2*i - 1), shiftl(words(2*i), 32)), keys(i))
       end do
       is_seeded = .true.
       if (all(state == 0)) call fill_state(0_int64)
     else if (present(get)) then
       if (.not. is_seeded) call seed_by_time()
       do i = 1, int(min(get%dimension(extent, 1), 8_int64))
-        words(1) = ieor(state((i + 1)/2), 1234567890123456789_int64*((i + 1)/2))
-        if (iand(i, 1) == 0) words(1) = shiftr(words(1), 32)
+        words(1) = ieor(state((10 - i)/2), keys((10 - i)/2))
+        if (iand(i, 1) == 1) words(1) = shiftr(words(1), 32)
         word = transfer(words(1), word)
         call copy_bytes(get%address + (i - 1)*get%dimension(stride, 1), transfer(c_loc(word), 0_int64), 4_int64)
       end do

@@ -21,6 +21,11 @@ module fortrt_transfer
             integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
 
   interface
+    ! Between them no other thread can be in a statement for input or output
+    subroutine fortrt_lock_library()
+    end subroutine fortrt_lock_library
+    subroutine fortrt_unlock_library()
+    end subroutine fortrt_unlock_library
     subroutine fortrt_copy_memory(to, from, bytes)
       import :: int64
       integer(int64), intent(in) :: to, from, bytes
@@ -36,7 +41,7 @@ module fortrt_transfer
                         s_asynchronous = 22, s_newunit = 23, s_size = 24, s_iomsg = 25, s_exist = 26, s_opened = 27, &
                         s_number = 28, s_named = 29, s_name = 30, s_sequential = 31, s_direct = 32, s_stream = 33, &
                         s_formatted = 34, s_unformatted = 35, s_nextrec = 36, s_read = 37, s_write = 38, s_readwrite = 39, &
-                        s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43
+                        s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43, s_convert = 44
   integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
   integer, parameter :: b_kind_10 = 10               ! is added to b_real and b_complex
   integer, parameter :: b_unsigned = 14              ! an integer without sign
@@ -88,6 +93,7 @@ module fortrt_transfer
     character(len=:), allocatable :: file
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
     logical :: is_utf8 = .false.
+    logical :: is_turned = .false.                   !! convert='big_endian'
     integer(int64) :: record_bytes = 0
     logical :: exists = .false.
   end type transfer_record
@@ -111,6 +117,7 @@ contains
   subroutine begin(operation)
     integer, intent(in) :: operation
     type(transfer_record) :: empty
+    call fortrt_lock_library()
     if (now == transfer_limit) call fail('too many statements for input and output inside each other')
     now = now + 1
     state(now) = empty
@@ -208,6 +215,8 @@ contains
       if (large_text(text) == 'READWRITE') state(now)%action = 'B'
     case (s_encoding)
       state(now)%is_utf8 = letter == 'U'
+    case (s_convert)
+      state(now)%is_turned = letter == 'B' .or. letter == 'S'
     end select
   end subroutine set_text
 
@@ -743,7 +752,7 @@ contains
     end if
     state(now)%values = state(now)%values + 1
     if (.not. state(now)%has_format) then
-      call copy_bytes(bytes, address)
+      call copy_item(base, bytes, address)
     else if (is_kind_10(base)) then
       call formatted_item(base - b_kind_10, bytes/16*10, address)
     else
@@ -771,6 +780,43 @@ contains
     place = address + bytes/2
     if (bytes == 20) place = address + 16
   end function second_part
+
+  subroutine copy_item(base, bytes, address)         ! without a format
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
+    character(len=32), target :: turned
+    integer :: u
+    u = state(now)%u
+    if (.not. unit(u)%is_turned .or. bytes > 32 .or. base == b_character .or. base == b_wide_text) then
+      call copy_bytes(bytes, address)
+    else if (state(now)%operation == o_write) then
+      call fortrt_copy_memory(address_of(turned), address, bytes)
+      call turn_bytes(base, turned(1:bytes))
+      call copy_bytes(bytes, address_of(turned))
+    else
+      call copy_bytes(bytes, address_of(turned))
+      if (state(now)%status /= 0) return
+      call turn_bytes(base, turned(1:bytes))
+      call fortrt_copy_memory(address, address_of(turned), bytes)
+    end if
+  end subroutine copy_item
+
+  subroutine turn_bytes(base, text)                  ! of one number, or of both parts of a complex one
+    integer, intent(in) :: base
+    character(len=*), intent(inout) :: text
+    character(len=1) :: byte
+    integer :: size, first, i, other
+    size = len(text)
+    if (base == b_complex .or. base == b_complex + b_kind_10) size = size/2
+    do first = 1, len(text), size
+      do i = first, first + size/2 - 1
+        other = 2*first + size - 1 - i
+        byte = text(i:i)
+        text(i:i) = text(other:other)
+        text(other:other) = byte
+      end do
+    end do
+  end subroutine turn_bytes
 
   subroutine copy_bytes(bytes, address)              ! without a format
     integer(int64), intent(in) :: bytes, address
@@ -1037,6 +1083,8 @@ contains
         call read_edit(letter, max(count, 1))
       case ('I', 'O', 'Z', 'F', 'G', 'A')
         call read_edit(letter, max(count, 1))
+      case ('$')                                     ! as with advance='no'
+        state(now)%advances = .false.
       case default
         call set_error(5010, 'the format has a mistake')
       end select
@@ -1935,9 +1983,11 @@ contains
 
   subroutine write_mark(u, bytes)
     integer, intent(in) :: u, bytes
-    integer :: i
+    integer :: i, place
     do i = 0, 3
-      call write_text(u, achar(iand(ishft(bytes, -8*i), 255)))
+      place = i
+      if (unit(u)%is_turned) place = 3 - i
+      call write_text(u, achar(iand(ishft(bytes, -8*place), 255)))
     end do
   end subroutine write_mark
 
@@ -1967,6 +2017,7 @@ contains
       end if
     end if
     now = now - 1
+    call fortrt_unlock_library()
   end function finish
 
   subroutine finish_program()
@@ -2025,6 +2076,7 @@ contains
     unit(u)%is_formatted = unit(u)%access == a_sequential
     if (state(now)%form /= ' ') unit(u)%is_formatted = state(now)%form == 'F'
     unit(u)%record_bytes = state(now)%record_bytes
+    unit(u)%is_turned = state(now)%is_turned
     call set_modes(u)
     if (state(now)%place == 'P') call go_to_end(u)
   end subroutine open_unit

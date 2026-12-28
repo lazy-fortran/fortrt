@@ -38,6 +38,7 @@ module fortrt_units
     character(len=1) :: delimiter = ' '
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
+    logical :: is_turned = .false.                   !! the highest byte of a number without a format comes first
     character(len=1) :: rounding = ' '
     integer(int64) :: record_bytes = 0
     integer(int64) :: next_record = 1                !! of a direct file
@@ -118,6 +119,7 @@ contains
     unit(u)%delimiter = ' '
     unit(u)%has_delimiter = .false.
     unit(u)%is_utf8 = .false.
+    unit(u)%is_turned = .false.
     unit(u)%rounding = ' '
     unit(u)%record_bytes = 0
     unit(u)%next_record = 1
@@ -391,10 +393,12 @@ contains
   function number_at(u, first) result(value)
     integer, intent(in) :: u, first
     integer(int64) :: value
-    integer :: i
+    integer :: i, place
     value = 0
     do i = 3, 0, -1
-      value = 256*value + ichar(unit(u)%line(first + i:first + i))
+      place = first + i
+      if (unit(u)%is_turned) place = first + 3 - i
+      value = 256*value + ichar(unit(u)%line(place:place))
     end do
   end function number_at
 

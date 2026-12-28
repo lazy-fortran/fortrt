@@ -11,6 +11,21 @@ module fortrt_command
   public :: command_argument_count_any, get_command_argument_any, get_command_any, get_environment_variable_any, &
             execute_command_line_any, compiler_version_any, compiler_options_any
 
+  interface
+    subroutine fortrt_get_environment(address)       !! of the list that C keeps, 0: the program has no C
+      import :: int64
+      integer(int64), intent(out) :: address
+    end subroutine fortrt_get_environment
+    subroutine fortrt_get_arguments(address)         !! the same for the command line
+      import :: int64
+      integer(int64), intent(out) :: address
+    end subroutine fortrt_get_arguments
+    subroutine fortrt_copy_memory(to, from, bytes)
+      import :: int64
+      integer(int64), intent(in) :: to, from, bytes
+    end subroutine fortrt_copy_memory
+  end interface
+
   integer, parameter :: room = 131072
   character(len=:), allocatable :: words             !! the arguments, each with a byte 0 behind it
   integer :: bytes = -1
@@ -33,14 +48,54 @@ contains
     call close_file(file)
   end subroutine read_text
 
+  subroutine read_environment(text, count)           ! each variable with a byte 0 behind it
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: count
+    integer(int64) :: list
+    call fortrt_get_environment(list)
+    if (list == 0) then
+      call read_text('/proc/self/environ', text, count)
+    else
+      call read_list(list, text, count)
+    end if
+  end subroutine read_environment
+
+  subroutine read_list(start, text, count)           ! addresses of texts that end with a byte 0, and 0 behind the last one
+    integer(int64), intent(in) :: start
+    character(len=*), intent(inout), target :: text
+    integer, intent(out) :: count
+    integer(int64), target :: place(1)
+    integer(int64) :: list, at
+    list = start
+    count = 0
+    do
+      call fortrt_copy_memory(transfer(c_loc(place), 0_int64), list, 8_int64)
+      if (place(1) == 0) return
+      at = place(1)
+      do while (count < len(text))
+        count = count + 1
+        call fortrt_copy_memory(address_of(text(count:count)), at, 1_int64)
+        at = at + 1
+        if (text(count:count) == achar(0)) exit
+      end do
+      list = list + 8
+    end do
+  end subroutine read_list
+
   !> Argument number, 0 for the program itself. The program can stand behind the one that starts it
   subroutine find_argument(number, first, last)
     integer, intent(in) :: number
     integer, intent(out) :: first, last              !! first > last + 1: there is none
+    integer(int64) :: list
     integer :: i
     if (bytes < 0) then
       allocate (character(len=room) :: words)
-      call read_text('/proc/self/cmdline', words, bytes)
+      call fortrt_get_arguments(list)
+      if (list == 0) then
+        call read_text('/proc/self/cmdline', words, bytes)
+      else
+        call read_list(list, words, bytes)
+      end if
     end if
     first = 1
     last = -1
@@ -135,7 +190,7 @@ contains
     wanted = name//'='
     if (is_cut) wanted = trim(name)//'='
     allocate (character(len=room) :: all)
-    call read_text('/proc/self/environ', all, count)
+    call read_environment(all, count)
     first = 1
     do while (first <= count)
       last = first + index(all(first:count), achar(0)) - 2
@@ -173,7 +228,7 @@ contains
     option = '-c'//achar(0)
     arguments = [address_of(shell), address_of(option), address_of(text), 0_int64]
     allocate (character(len=room) :: variables)
-    call read_text('/proc/self/environ', variables, count)
+    call read_environment(variables, count)
     first = 1
     n = 0
     do while (first <= count .and. n < size(environment) - 1)
