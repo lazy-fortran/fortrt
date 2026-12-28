@@ -40,6 +40,7 @@ Fortran programs          C programs translated by ffc
 | [fortrt_random](src/fortrt_random.f90), [fortrt_clock](src/fortrt_clock.f90), [fortrt_command](src/fortrt_command.f90) | random numbers, time, command line, environment and other programs. Only for programs of ffc |
 | [fortrt_descriptors](src/fortrt_descriptors.f90) | the functions of `ISO_Fortran_binding.h` for C, such as `CFI_establish` |
 | [fortrt_gnu](src/fortrt_gnu.f90) | intrinsic procedures of the dialect `gnu`, as defined in the [standard](https://github.com/lazy-fortran/standard/blob/main/docs/gnu.md). Only for programs of ffc |
+| [fortrt_threads](src/fortrt_threads.f90), [fortrt_omp_lib](src/fortrt_omp_lib.f90) | teams of threads that share loops and wait for each other, and the module `omp_lib`. A task runs at once in the thread that meets it. Only for programs of ffc |
 | [fortrt_images](src/fortrt_images.f90) | atomic subroutines and inquiries of a program with one image |
 | [fortrt_transfer](src/fortrt_transfer.f90), [fortrt_format_rules](src/fortrt_format_rules.f90), [fortrt_units](src/fortrt_units.f90), [fortrt_system](src/fortrt_system.f90) | `read`, `write`, `open`, `inquire` and so on, files and units, system calls of Linux. Only for programs of ffc, which supplies the memory and the system call |
 | [c](c) | C library for programs that the [C mode](https://github.com/lazy-fortran/ffc/blob/main/docs/c.md) of ffc translates: files of an archive in memory, formatted output, memory, texts, sorting. Enough for GCC 4.0.4 and binutils 2.17. Still in C, tested by `make test-c` in ffc. Neither fpm nor CMake builds it. [c/linux](c/linux) instead of `start.c` and `files.c` uses files, processes, signals and the terminal of Linux, for programs in the Linux layer of FortOS |
@@ -109,9 +110,8 @@ Each part first works and is then made fast.
 4. The C interface in Fortran. It replaces the files in `c/` one by one: first `text.c`, `memory.c` and `sort.c`, then the numbers, last files and `printf`.
    ffc first has to put C and Fortran modules into one program. Done when `c/` holds headers and variable arguments only, and GCC built with it is unchanged.
 5. Adapters for gfortran, Flang and LFortran.
-6. OpenMP library in `openmp/`, once ffc translates parallel regions: a library of its own, linked only by programs that use OpenMP. It offers the
-   functions under the names of LLVM's library, so the same program runs with either. First parallel regions, loops, reductions, `critical`,
-   `barrier` and `single`, then tasks. `system/` starts threads and lets them sleep and wake. A thread without work spins briefly and then sleeps. No GPUs.
+6. OpenMP: teams, loops, sections, reductions, locks, `ordered` and `threadprivate` are done in Fortran. Open are tasks that wait for a free
+   thread, `atomic` without the common lock, and the names of LLVM's library, so that the same program runs with either. No GPUs.
    Conditions for FortOS: a thread sleeps on an aligned 32-bit number of its own process, only while that has the expected value, and may wake
    without a reason. Barriers work without a time limit. There is at most one thread per core. With one core a region runs in its caller.
 7. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
