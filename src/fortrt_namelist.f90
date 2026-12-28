@@ -4,13 +4,13 @@ module fortrt_namelist
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_boxes, only: fortrt_box, lower_bound => lower, extent, stride
   use fortrt_number, only: write_number
-  use fortrt_transfer, only: state, now, o_write, b_character, put, end_line, next_line, next_letter, step, skip_to_value, &
+  use fortrt_transfer, only: state, now, o_write, b_character, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
                              is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line
   implicit none
   private
   public :: add_part, transfer_group
 
-  integer, parameter :: b_derived = 6, b_parent = 12 ! b_parent: its components belong to the type that contains it, too
+  integer, parameter :: b_derived = 6, b_parent = 7 ! b_parent: its components belong to the type that contains it, too
   integer, parameter :: rank_limit = 15
 
   type :: part_record
@@ -52,6 +52,10 @@ contains
     parts(count)%address = box%address
     parts(count)%offset = 0
     parts(count)%bytes = box%length
+    if (base > b_kind_10) then
+      parts(count)%base = base - b_kind_10
+      parts(count)%bytes = box%length/16*10
+    end if
     parts(count)%name = large_text(name)
     do k = 1, box%rank
       parts(count)%lower(k) = box%dimension(lower_bound, k)

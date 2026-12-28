@@ -1,0 +1,204 @@
+!> The arithmetic with 113 and 64 bits, text in both directions and integers with 128 bits against those of the compiler.
+program test_wide_numbers
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+  use fortrt_wide_numbers
+  use fortrt_wide, only: operate_long, compare_long, shift_long, long_to_real, long_from_real, long_to_wide, long_from_wide
+  implicit none
+  integer, parameter :: r10 = 10, r16 = 16, i16 = 16, draws = 40000
+  integer :: i, wrong = 0
+  real(r16) :: a, b
+  integer(i16) :: m, n
+
+  do i = 1, draws
+    call draw(a)
+    call draw(b)
+    if (mod(i, 3) == 0) b = a*(1 + scale(real(mod(i, 7), r16), -100))      ! differences lose almost all digits
+    if (mod(i, 50) == 0) b = 0
+    if (mod(i, 77) == 0) a = 0
+    call check_arithmetic(a, b)
+    call check_short_arithmetic(real(a, r10), real(b, r10))
+    if (mod(i, 20) == 0 .and. abs(a) <= huge(a)) call check_text(abs(a))
+    call draw_integer(m)
+    call draw_integer(n)
+    if (n == 0) n = 3
+    if (mod(i, 9) == 0 .and. m /= 0) n = m
+    call check_integers(m, n, mod(i, 128))
+  end do
+  if (wrong > 0) error stop 'wide numbers: results differ from those of the compiler'
+  print *, 'wide numbers: ok'
+
+contains
+
+  subroutine draw(x)                                 ! also subnormal numbers
+    real(r16), intent(out) :: x
+    real(real64) :: h(4)
+    integer :: e
+    call random_number(h)
+    x = 1 + h(1) + h(2)*2.0_r16**(-53)
+    e = int((h(3) - 0.5_real64)*60)
+    if (h(4) < 0.2_real64) e = int((h(3) - 0.5_real64)*33000)
+    x = scale(x, e)
+    if (h(2) < 0.5_real64) x = -x
+  end subroutine draw
+
+  subroutine draw_integer(x)
+    integer(i16), intent(out) :: x
+    real(real64) :: h(5)
+    call random_number(h)
+    x = int(h(1)*2.0_real64**30, i16)*2_i16**90 + int(h(2)*2.0_real64**30, i16)*2_i16**50 + int(h(3)*2.0_real64**30, i16)
+    x = shifta(x, int(h(4)*120))
+    if (h(5) > 0.5_real64) x = -x
+  end subroutine draw_integer
+
+  subroutine report(is_right, name)
+    logical, intent(in) :: is_right
+    character(*), intent(in) :: name
+    if (is_right) return
+    wrong = wrong + 1
+    if (wrong < 10) print *, 'wrong: ', name
+  end subroutine report
+
+  function unpacked(x) result(y)
+    real(r16), intent(in) :: x
+    type(wide_number) :: y
+    integer(int64) :: both(2)
+    both = transfer(x, both)
+    call unpack_wide(16, both(1), both(2), y)
+  end function unpacked
+
+  function packed(x) result(y)
+    type(wide_number), intent(in) :: x
+    real(r16) :: y
+    integer(int64) :: both(2)
+    call pack_wide(16, x, both(1), both(2))
+    y = transfer(both, y)
+  end function packed
+
+  elemental function same(x, y) result(answer)
+    real(r16), intent(in) :: x, y
+    logical :: answer
+    answer = x == y .or. (x /= x .and. y /= y)
+  end function same
+
+  subroutine check_arithmetic(a, b)
+    real(r16), intent(in) :: a, b
+    type(wide_number) :: z
+    integer(int64) :: bits
+    call add_numbers(unpacked(a), unpacked(b), z)
+    call report(same(packed(z), a + b), 'a + b')
+    call multiply_numbers(unpacked(a), unpacked(b), z)
+    call report(same(packed(z), a*b), 'a*b')
+    call divide_numbers(unpacked(a), unpacked(b), z)
+    call report(same(packed(z), a/b), 'a/b')
+    call root_of_number(unpacked(abs(a)), z)
+    call report(same(packed(z), sqrt(abs(a))), 'sqrt(a)')
+    call pack_short(8, unpacked(a), bits)
+    call report(same(real(transfer(bits, 1.0_real64), r16), real(real(a, real64), r16)), 'real(a, 8)')
+    call pack_short(4, unpacked(a), bits)
+    call report(same(real(transfer(int(bits, int32), 1.0_real32), r16), real(real(a, real32), r16)), 'real(a, 4)')
+  end subroutine check_arithmetic
+
+  function short_unpacked(x) result(y)
+    real(r10), intent(in) :: x
+    type(wide_number) :: y
+    integer(int64) :: both(2)
+    both = 0
+    both = transfer(x, both, 2)
+    call unpack_wide(10, both(1), iand(both(2), 65535_int64), y)
+  end function short_unpacked
+
+  function short_packed(x) result(y)
+    type(wide_number), intent(in) :: x
+    real(r10) :: y
+    integer(int64) :: both(2)
+    call pack_wide(10, x, both(1), both(2))
+    y = transfer(both, y)
+  end function short_packed
+
+  subroutine check_short_arithmetic(a, b)
+    real(r10), intent(in) :: a, b
+    type(wide_number) :: z
+    call add_numbers(short_unpacked(a), short_unpacked(b), z)
+    call report(same(real(short_packed(z), r16), real(a + b, r16)), 'a + b of kind 10')
+    call multiply_numbers(short_unpacked(a), short_unpacked(b), z)
+    call report(same(real(short_packed(z), r16), real(a*b, r16)), 'a*b of kind 10')
+    call divide_numbers(short_unpacked(a), short_unpacked(b), z)
+    call report(same(real(short_packed(z), r16), real(a/b, r16)), 'a/b of kind 10')
+    call root_of_number(short_unpacked(abs(a)), z)
+    call report(same(real(short_packed(z), r16), real(sqrt(abs(a)), r16)), 'sqrt(a) of kind 10')
+  end subroutine check_short_arithmetic
+
+  subroutine check_text(a)
+    real(r16), intent(in) :: a
+    character(len=60) :: line
+    character(len=1) :: text(60), digit(digit_limit)
+    type(wide_number) :: z
+    real(r16) :: c
+    integer :: k, behind, count, point
+    write (line, '(es50.35e4)') a
+    line = adjustl(line)
+    read (line, *) c
+    do k = 1, 60
+      text(k) = line(k:k)
+    end do
+    call read_wide(text, 1, len_trim(line), z, behind)
+    call report(same(packed(z), c) .and. behind == len_trim(line) + 1, 'read '//trim(line))
+    if (.not. a > 0) return
+    write (line, '(es50.42e4)') a
+    line = adjustl(line)
+    call find_wide_digits(unpacked(a), digit, count, point)
+    read (line(index(line, 'E') + 1:), *) k
+    call report(line(1:1) == digit(1) .and. all([(line(k:k), k = 3, 30)] == digit(2:29)), 'digits of '//trim(line))
+    read (line(index(line, 'E') + 1:), *) k
+    call report(point == k + 1, 'exponent of '//trim(line))
+  end subroutine check_text
+
+  function halves(x) result(both)
+    integer(i16), intent(in) :: x
+    integer(int64) :: both(2)
+    both = transfer(x, both)
+  end function halves
+
+  subroutine check_operation(operation, a, b, expected, name)
+    integer, intent(in) :: operation
+    integer(i16), intent(in) :: a, b, expected
+    character(*), intent(in) :: name
+    integer(int64) :: c(2)
+    call operate_long(operation, c, halves(b), halves(a))
+    call report(all(c == halves(expected)), name)
+  end subroutine check_operation
+
+  subroutine check_integers(a, b, by)
+    integer(i16), intent(in) :: a, b
+    integer, intent(in) :: by
+    integer(i16), parameter :: half = 2_i16**65
+    integer(int64) :: c(2), bits
+    integer :: k
+    logical :: is_true(6)
+    real(real64) :: x
+    call check_operation(16, a/2, b/2, a/2 + b/2, 'integers: a + b')
+    call check_operation(17, a/2, b/2, a/2 - b/2, 'integers: a - b')
+    call check_operation(18, a/half, b/half, (a/half)*(b/half), 'integers: a*b')
+    call check_operation(19, a, b, a/b, 'integers: a/b')
+    call check_operation(20, a, b, mod(a, b), 'integers: mod(a, b)')
+    is_true = [a == b, a /= b, a < b, a <= b, a > b, a >= b]
+    do k = 1, 6
+      call report(compare_long(26 + k, halves(b), halves(a)) == merge(1, 0, is_true(k)), 'integers: comparison')
+    end do
+    call shift_long(24, 1, c, by, halves(a))
+    call report(all(c == halves(ishft(a, by))), 'integers: ishft(a, n)')
+    call shift_long(25, 0, c, by, halves(a))
+    call report(all(c == halves(ishft(a, -by))), 'integers: ishft(a, -n)')
+    call shift_long(25, 1, c, by, halves(a))
+    call report(all(c == halves(shifta(a, by))), 'integers: shifta(a, n)')
+    call long_to_real(8, bits, halves(a))
+    call report(abs(transfer(bits, x) - real(a, real64)) <= 0, 'real(integer)')
+    x = real(a, real64)/3
+    call long_from_real(c, x)
+    call report(all(c == halves(int(x, i16))), 'int(real)')
+    call long_to_wide(16, c, halves(a))
+    call report(same(transfer(c, 1.0_r16), real(a, r16)), 'real(integer, 16)')
+    call long_from_wide(16, c, transfer(real(a, r16)/7, c))
+    call report(all(c == halves(int(real(a, r16)/7, i16))), 'int(real of kind 16)')
+  end subroutine check_integers
+end program test_wide_numbers

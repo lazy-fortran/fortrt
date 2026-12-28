@@ -277,8 +277,8 @@ contains
     integer(int16), target :: short
     integer(int8), target :: tiny
     select case (bytes)
-    case (8)
-      call copy_bytes(transfer(c_loc(long), 0_int64), row + 8*i, 8_int64)
+    case (8, 16)                                     ! of 16 bytes the first 8
+      call copy_bytes(transfer(c_loc(long), 0_int64), row + bytes*i, 8_int64)
       number = long
     case (4)
       call copy_bytes(transfer(c_loc(usual), 0_int64), row + 4*i, 4_int64)

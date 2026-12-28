@@ -67,7 +67,7 @@ contains
     y = (x - x)/(x - x)
     if (.not. abs(x) <= huge(x)) return
     y = tiny(x)
-    if (exponent_r8(x) - 53 > -1022) y = scale_r8(1.0_real64, int(exponent_r8(x) - 53, int64))
+    if (abs(x) > 0 .and. exponent_r8(x) - 53 > -1022) y = scale_r8(1.0_real64, int(exponent_r8(x) - 53, int64))
   end function spacing_r8
 
   pure elemental function spacing_r4(x) result(y)
@@ -78,7 +78,7 @@ contains
     y = (x - x)/(x - x)
     if (.not. abs(x) <= huge(x)) return
     y = tiny(x)
-    if (exponent_r8(long) - 24 > -126) y = real(scale_r8(1.0_real64, int(exponent_r8(long) - 24, int64)), real32)
+    if (abs(x) > 0 .and. exponent_r8(long) - 24 > -126) y = real(scale_r8(1.0_real64, int(exponent_r8(long) - 24, int64)), real32)
   end function spacing_r4
 
   pure elemental function rrspacing_r8(x) result(y)
@@ -102,11 +102,11 @@ contains
       y = sign(transfer(1_int64, x), s)
     else if (.not. x == x) then
       y = x
-    else if (abs(x) > huge(x) .and. (x > 0 .eqv. s > 0)) then
+    else if (abs(x) > huge(x) .and. (x > 0 .eqv. sign(1.0_real64, s) > 0)) then
       y = x
     else
       bits = transfer(x, bits)
-      y = transfer(bits + merge(1, -1, x > 0 .eqv. s > 0), x)
+      y = transfer(bits + merge(1, -1, x > 0 .eqv. sign(1.0_real64, s) > 0), x)
     end if
   end function nearest_r8
 
@@ -119,11 +119,11 @@ contains
       y = sign(transfer(1_int32, x), real(sign(1.0_real64, s), real32))
     else if (.not. x == x) then
       y = x
-    else if (abs(x) > huge(x) .and. (x > 0 .eqv. s > 0)) then
+    else if (abs(x) > huge(x) .and. (x > 0 .eqv. sign(1.0_real64, s) > 0)) then
       y = x
     else
       bits = transfer(x, bits)
-      y = transfer(bits + merge(1, -1, x > 0 .eqv. s > 0), x)
+      y = transfer(bits + merge(1, -1, x > 0 .eqv. sign(1.0_real64, s) > 0), x)
     end if
   end function nearest_r4
 

@@ -11,7 +11,37 @@ module fortrt_complex
   public :: abs_c8, exp_c8, log_c8, sqrt_c8, sin_c8, cos_c8, tan_c8, sinh_c8, cosh_c8, tanh_c8, asin_c8, acos_c8, atan_c8, &
             asinh_c8, acosh_c8, atanh_c8, power_c8_i8, power_c8_c8, quotient_c8
 
+  real(real64), parameter :: half_pi = 1.5707963267948966_real64
+  real(real64), parameter :: exp_limit = 700, tanh_limit = 22, tan_limit = 1.0e8_real64   ! where other formulas hold
+  real(real64), parameter :: large = 1.0e140_real64, small = 1.0e-140_real64              ! their squares are normal numbers
+
 contains
+
+  pure elemental function log_of_size(x, y) result(r)            ! also near abs(z) = 1, where the logarithm is nearly 0
+    real(real64), intent(in) :: x, y
+    real(real64) :: r
+    r = hypot_r8(x, y)
+    if (r > 0.5_real64 .and. r < 2) then
+      r = 0.5_real64*value(log_pair(exact_product(x, x) + exact_product(y, y)))
+    else
+      r = log_r8(r)
+    end if
+  end function log_of_size
+
+  pure elemental function log_of_one_plus(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = x
+    if (x > 1.0e-17_real64 .and. x <= huge(x)) y = value(log_pair(exact_sum(1.0_real64, x)))
+  end function log_of_one_plus
+
+  pure elemental function one_less_squares(x, y) result(r)       ! 1 - x**2 - y**2
+    real(real64), intent(in) :: x, y
+    real(real64) :: r
+    r = value(exact_product(1 - x, 1 + x) + (-y*y))
+  end function one_less_squares
+
+  ! ------ From here on tools/make_wide.f90 writes the functions for kind 16
 
   pure elemental function whole(x, y) result(z)
     real(real64), intent(in) :: x, y
@@ -31,7 +61,7 @@ contains
     real(real64) :: r, half
     if (abs(aimag(z)) <= 0) then
       w = whole(exp_r8(real(z)), aimag(z))
-    else if (real(z) > 700) then
+    else if (real(z) > exp_limit) then
       half = exp_r8(real(z)/2)
       w = whole(half*cos_r8(aimag(z))*half, half*sin_r8(aimag(z))*half)
     else
@@ -39,17 +69,6 @@ contains
       w = whole(r*cos_r8(aimag(z)), r*sin_r8(aimag(z)))
     end if
   end function exp_c8
-
-  pure elemental function log_of_size(x, y) result(r)            ! also near abs(z) = 1, where the logarithm is nearly 0
-    real(real64), intent(in) :: x, y
-    real(real64) :: r
-    r = hypot_r8(x, y)
-    if (r > 0.5_real64 .and. r < 2) then
-      r = 0.5_real64*value(log_pair(exact_product(x, x) + exact_product(y, y)))
-    else
-      r = log_r8(r)
-    end if
-  end function log_of_size
 
   pure elemental function log_c8(z) result(w)
     complex(real64), intent(in) :: z
@@ -69,10 +88,10 @@ contains
     end if
     factor = 1
     back = 1
-    if (max(abs(x), abs(y)) > 2.0_real64**1000) then
+    if (max(abs(x), abs(y)) > 0.25_real64*huge(x)) then
       factor = 2.0_real64**(-4)
       back = 4
-    else if (max(abs(x), abs(y)) < 2.0_real64**(-900)) then
+    else if (max(abs(x), abs(y)) < tiny(x)*2.0_real64**120) then
       factor = 2.0_real64**100
       back = 2.0_real64**(-50)
     end if
@@ -114,7 +133,7 @@ contains
     complex(real64), intent(in) :: z
     complex(real64) :: w
     real(real64) :: t, s, c, below
-    if (abs(real(z)) > 22) then
+    if (abs(real(z)) > tanh_limit) then
       s = exp_r8(-abs(real(z)))
       w = whole(sign(1.0_real64, real(z)), 4*sin_r8(aimag(z))*cos_r8(aimag(z))*s*s)
       return
@@ -124,7 +143,7 @@ contains
     c = cosh_r8(real(z))
     below = 1 + (t*tanh_r8(real(z)))**2
     w = whole((1 + t*t)*(s/c)/below, t/(c*c)/below)
-    if (abs(t) > 1.0e8_real64) w = whole(c/s, 1/(t*s*s))
+    if (abs(t) > tan_limit) w = whole(c/s, 1/(t*s*s))
   end function tanh_c8
 
   pure elemental function tan_c8(z) result(w)        ! -i tanh(i z)
@@ -184,22 +203,15 @@ contains
     real(real64) :: x, y, above, below
     x = abs(real(z))
     y = aimag(z)
-    if (x > 1.0e150_real64 .or. abs(y) > 1.0e150_real64) then
-      w = whole(0.0_real64, sign(1.5707963267948966_real64, y))
+    if (x > large .or. abs(y) > large) then
+      w = whole(0.0_real64, sign(half_pi, y))
     else
       above = 4*x
       below = (1 - x)**2 + y*y
-      w = whole(0.25_real64*log_of_one_plus(above/below), 0.5_real64*atan2_r8(2*y, value(exact_product(1 - x, 1 + x) + (-y*y))))
+      w = whole(0.25_real64*log_of_one_plus(above/below), 0.5_real64*atan2_r8(2*y, one_less_squares(x, y)))
     end if
     w = whole(sign(real(w), real(z)), aimag(w))
   end function atanh_c8
-
-  pure elemental function log_of_one_plus(x) result(y)
-    real(real64), intent(in) :: x
-    real(real64) :: y
-    y = x
-    if (x > 1.0e-17_real64 .and. x <= huge(x)) y = value(log_pair(exact_sum(1.0_real64, x)))
-  end function log_of_one_plus
 
   pure elemental function atan_c8(y) result(w)       ! -i atanh(i z)
     complex(real64), intent(in) :: y
@@ -214,8 +226,8 @@ contains
     integer(int64) :: up, down
     real(real64) :: largest, x, y
     largest = max(abs(real(b)), abs(aimag(b)))
-    if (largest > 1.0e-140_real64 .and. largest < 1.0e140_real64 .and. &
-        max(abs(real(a)), abs(aimag(a))) < 1.0e140_real64 .and. max(abs(real(a)), abs(aimag(a))) > 1.0e-140_real64) then
+    if (largest > small .and. largest < large .and. &
+        max(abs(real(a)), abs(aimag(a))) < large .and. max(abs(real(a)), abs(aimag(a))) > small) then
       w = plain_quotient(a, b)
     else if (largest <= 0 .or. .not. largest <= huge(largest)) then
       w = whole(real(a)/largest, aimag(a)/largest)   ! infinite, 0 or not a number

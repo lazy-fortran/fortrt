@@ -19,7 +19,7 @@ module fortrt_number
     implicit none
     private
 
-    public :: write_number, write_fixed, write_scientific, read_number
+    public :: write_number, write_fixed, write_scientific, read_number, round_digits
 
     interface write_number
         module procedure write_int32, write_int64, write_real32, write_real64

@@ -4,9 +4,11 @@ module fortrt_transfer
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, extent, stride, count_elements, address_of
-  use fortrt_edit, only: edit_record, mode_record, put_integer, put_bits, put_real, put_list_real
+  use fortrt_edit, only: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_bits, put_real, put_list_real, &
+                         long_limit
   use fortrt_number, only: read_number, write_number
   use fortrt_stop, only: fail
+  use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, read_wide
   use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
                           read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
                           back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, a_sequential, &
@@ -14,7 +16,7 @@ module fortrt_transfer
   implicit none
   private
   public :: begin, set_number, set_text, set_internal, start, item, items, get_number, get_text, finish, finish_program
-  public :: state, now, o_write, b_character, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
+  public :: state, now, o_write, b_character, b_kind_10, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
             integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
 
   interface
@@ -35,6 +37,7 @@ module fortrt_transfer
                         s_formatted = 34, s_unformatted = 35, s_nextrec = 36, s_read = 37, s_write = 38, s_readwrite = 39, &
                         s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43
   integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
+  integer, parameter :: b_kind_10 = 10               ! is added to b_real and b_complex
   integer, parameter :: h_error = 1, h_end = 2, h_record = 4                 ! bits of s_handled
 
   integer, parameter :: depth_limit = 20
@@ -86,7 +89,7 @@ module fortrt_transfer
   integer :: now = 0                                 ! the present statement
   integer :: last_new = -9                           ! number that newunit= gave
   integer :: scratch_files = 0
-  character(len=1300) :: field
+  character(len=5400) :: field
 
 contains
 
@@ -466,16 +469,33 @@ contains
     state(now)%values = state(now)%values + 1
     if (.not. state(now)%has_format) then
       call copy_bytes(bytes, address)
-    else if (state(now)%is_list) then
+    else if (base > b_kind_10) then
+      call formatted_item(base - b_kind_10, bytes/16*10, address)
+    else
+      call formatted_item(base, bytes, address)
+    end if
+  end subroutine item
+
+  recursive subroutine formatted_item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address     ! bytes: 10 for a real number of kind 10
+    if (state(now)%is_list) then
       if (state(now)%operation == o_read) call read_list_item(base, bytes, address)
       if (state(now)%operation == o_write) call write_list_item(base, bytes, address)
     else if (base == b_complex) then
       call edit_item(b_real, bytes/2, address)
-      if (state(now)%status == 0) call edit_item(b_real, bytes/2, address + bytes/2)
+      if (state(now)%status == 0) call edit_item(b_real, bytes/2, second_part(bytes, address))
     else
       call edit_item(base, bytes, address)
     end if
-  end subroutine item
+  end subroutine formatted_item
+
+  function second_part(bytes, address) result(place) ! the imaginary part. Numbers of kind 10 stand in 16 bytes
+    integer(int64), intent(in) :: bytes, address
+    integer(int64) :: place
+    place = address + bytes/2
+    if (bytes == 20) place = address + 16
+  end function second_part
 
   subroutine copy_bytes(bytes, address)              ! without a format
     integer(int64), intent(in) :: bytes, address
@@ -510,6 +530,13 @@ contains
     if (unused > 0) value = shifta(ishft(value, unused), unused)
   end function integer_at
 
+  function high_bits_at(address, bytes) result(value)   ! behind the first 64
+    integer(int64), intent(in) :: address, bytes
+    integer(int64) :: value
+    value = 0
+    if (bytes > 8) value = bits_at(address + 8, bytes - 8)
+  end function high_bits_at
+
   function bits_at(address, bytes) result(value)     ! without a sign
     integer(int64), intent(in) :: address, bytes
     integer(int64), target :: value
@@ -519,12 +546,16 @@ contains
 
   function real_at(address, bytes) result(value)
     integer(int64), intent(in) :: address, bytes
-    real(real64) :: value
-    if (bytes == 4) then
-      value = real(transfer(int(integer_at(address, bytes), int32), 0.0_real32), real64)
-    else
-      value = transfer(integer_at(address, bytes), 0.0_real64)
-    end if
+    type(any_real) :: value
+    select case (bytes)
+    case (4)
+      value = real_of(real(transfer(int(integer_at(address, bytes), int32), 0.0_real32), real64), 4)
+    case (8)
+      value = real_of(transfer(integer_at(address, bytes), 0.0_real64), 8)
+    case default
+      value%kind = int(bytes)
+      call unpack_wide(value%kind, bits_at(address, 8_int64), bits_at(address + 8, bytes - 8), value%wide)
+    end select
   end function real_at
 
   subroutine store_integer(value, bytes, address)
@@ -533,14 +564,44 @@ contains
     call fortrt_copy_memory(address, transfer(c_loc(value), 0_int64), bytes)
   end subroutine store_integer
 
-  subroutine store_real(value, bytes, address)
-    real(real64), intent(in) :: value
+  !> The number in this text, which has the form that read_number knows
+  subroutine store_real(text, bytes, address, ok)
+    character(len=*), intent(in) :: text
     integer(int64), intent(in) :: bytes, address
+    logical, intent(out) :: ok
+    real(real32) :: short
+    real(real64) :: value
+    type(wide_number) :: wide
+    integer(int64) :: first, second
+    character(len=1) :: letters(len(text))
+    integer :: i, behind
     if (bytes == 4) then
-      call store_integer(int(transfer(real(value, real32), 0_int32), int64), bytes, address)
-    else
-      call store_integer(transfer(value, 0_int64), bytes, address)
+      call read_number(text, short, ok)
+      if (ok) call store_integer(int(transfer(short, 0_int32), int64), bytes, address)
+      return
     end if
+    if (bytes == 8) then
+      call read_number(text, value, ok)
+      if (ok) call store_integer(transfer(value, 0_int64), bytes, address)
+      return
+    end if
+    if (scan(text, '0123456789') == 0) then          ! Inf, NaN
+      call read_number(text, value, ok)
+      call unpack_short(8, transfer(value, 0_int64), wide)
+    else
+      do i = 1, len(text)
+        letters(i) = text(i:i)
+      end do
+      i = 1
+      if (letters(1) == '-' .or. letters(1) == '+') i = 2
+      call read_wide(letters, i, size(letters), wide, behind)
+      wide%is_negative = letters(1) == '-'
+      ok = behind > size(letters)
+    end if
+    if (.not. ok) return
+    call pack_wide(int(bytes), wide, first, second)
+    call store_integer(first, 8_int64, address)
+    call store_integer(second, 8_int64, address + 8)
   end subroutine store_real
 
   ! ------ Formats
@@ -812,19 +873,30 @@ contains
       if (integer_at(address, bytes) == 0) call put('F')
       return
     case ('I')
-      call put_integer(integer_at(address, bytes), edit, state(now)%mode, field, n)
+      call put_whole_number(bytes, address, edit, n)
     case ('B')
-      call put_bits(bits_at(address, bytes), 1, edit, field, n)
+      call put_bits(high_bits_at(address, bytes), bits_at(address, bytes), 1, edit, field, n)
     case ('O')
-      call put_bits(bits_at(address, bytes), 3, edit, field, n)
+      call put_bits(high_bits_at(address, bytes), bits_at(address, bytes), 3, edit, field, n)
     case ('Z')
-      call put_bits(bits_at(address, bytes), 4, edit, field, n)
+      call put_bits(high_bits_at(address, bytes), bits_at(address, bytes), 4, edit, field, n)
     case default
       if (base /= b_real) return
-      call put_real(real_at(address, bytes), int(bytes), edit, state(now)%mode, field, n)
+      call put_real(real_at(address, bytes), edit, state(now)%mode, field, n)
     end select
     call put(field(1:n))
   end subroutine write_field
+
+  subroutine put_whole_number(bytes, address, edit, n)
+    integer(int64), intent(in) :: bytes, address
+    type(edit_record), intent(in) :: edit
+    integer, intent(out) :: n
+    if (bytes == 16) then
+      call put_long(integer_at(address + 8, 8_int64), integer_at(address, 8_int64), edit, state(now)%mode, field, n)
+    else
+      call put_integer(integer_at(address, bytes), edit, state(now)%mode, field, n)
+    end if
+  end subroutine put_whole_number
 
   !> The next characters of the record, with blanks if it is too short
   subroutine take_field(width, n)
@@ -850,7 +922,7 @@ contains
     type(edit_record), intent(in) :: edit
     integer, intent(in) :: base
     integer(int64), intent(in) :: bytes, address
-    integer(int64) :: value
+    integer(int64) :: value, high
     integer :: n, width, i, u, p
     logical :: ok
     if (edit%letter == 'A') then
@@ -877,15 +949,16 @@ contains
       call read_logical(field(1:n), value, ok)
       if (ok) call store_integer(value, bytes, address)
     case ('B', 'O', 'Z')
-      call read_bits(field(1:n), edit%letter, value, ok)
-      if (ok) call store_integer(value, bytes, address)
+      call read_bits(field(1:n), edit%letter, high, value, ok)
+      if (ok) call store_integer(value, min(bytes, 8_int64), address)
+      if (ok .and. bytes > 8) call store_integer(high, bytes - 8, address + 8)
     case ('I')
       call close_blanks(n)
-      value = 0
-      ok = n == 0
-      if (n > 0) call read_number(field(1:n), value, ok)
-      if (ok .and. bytes < 8) ok = value < ishft(1_int64, 8*int(bytes) - 1) .and. value >= -ishft(1_int64, 8*int(bytes) - 1)
-      if (ok) call store_integer(value, bytes, address)
+      if (n == 0) then
+        n = 1
+        field(1:1) = '0'
+      end if
+      call read_whole_number(field(1:n), bytes, address, ok)
     case default
       call close_blanks(n)
       call read_real(n, edit%digits, base, bytes, address, ok)
@@ -916,6 +989,60 @@ contains
     n = count
   end subroutine close_blanks
 
+  subroutine read_whole_number(text, bytes, address, ok)
+    character(len=*), intent(in) :: text
+    integer(int64), intent(in) :: bytes, address
+    logical, intent(out) :: ok
+    integer(int64) :: value
+    if (bytes == 16) then
+      call read_long(text, address, ok)
+      return
+    end if
+    call read_number(text, value, ok)
+    if (ok .and. bytes < 8) ok = value < ishft(1_int64, 8*int(bytes) - 1) .and. value >= -ishft(1_int64, 8*int(bytes) - 1)
+    if (ok) call store_integer(value, bytes, address)
+  end subroutine read_whole_number
+
+  subroutine read_long(text, address, ok)            ! an integer with 128 bits
+    character(len=*), intent(in) :: text
+    integer(int64), intent(in) :: address
+    logical, intent(out) :: ok
+    integer(int64) :: part(4), rest                  ! 32 bits each
+    integer :: i, k, first, last
+    first = verify(text, ' ')
+    last = len_trim(text)
+    ok = first > 0
+    if (.not. ok) return
+    if (scan(text(first:first), '+-') > 0) first = first + 1
+    ok = first <= last
+    part = 0
+    do i = first, last
+      rest = iachar(text(i:i)) - iachar('0')
+      if (rest < 0 .or. rest > 9) ok = .false.
+      do k = 1, 4
+        rest = rest + 10*part(k)
+        part(k) = iand(rest, 4294967295_int64)
+        rest = ishft(rest, -32)
+      end do
+      if (rest /= 0) ok = .false.
+    end do
+    if (.not. ok) return
+    if (text(max(first - 1, 1):max(first - 1, 1)) == '-') then
+      rest = 1
+      do k = 1, 4
+        rest = rest + 4294967295_int64 - part(k)
+        part(k) = iand(rest, 4294967295_int64)
+        rest = ishft(rest, -32)
+      end do
+      ok = part(4) >= 2147483648_int64 .or. all(part == 0)
+    else
+      ok = part(4) < 2147483648_int64
+    end if
+    if (.not. ok) return
+    call store_integer(ior(ishft(part(2), 32), part(1)), 8_int64, address)
+    call store_integer(ior(ishft(part(4), 32), part(3)), 8_int64, address + 8)
+  end subroutine read_long
+
   subroutine read_logical(text, value, ok)
     character(len=*), intent(in) :: text
     integer(int64), intent(out) :: value
@@ -934,21 +1061,23 @@ contains
     ok = letter == 'T' .or. letter == 'F'
   end subroutine read_logical
 
-  subroutine read_bits(text, letter, value, ok)
+  subroutine read_bits(text, letter, high, value, ok)
     character(len=*), intent(in) :: text
     character(len=1), intent(in) :: letter
-    integer(int64), intent(out) :: value
+    integer(int64), intent(out) :: high, value
     logical, intent(out) :: ok
     integer :: i, bits, d
     bits = 4
     if (letter == 'O') bits = 3
     if (letter == 'B') bits = 1
     value = 0
+    high = 0
     ok = .true.
     do i = 1, len(text)
       if (text(i:i) == ' ') cycle
       d = index('0123456789ABCDEF', large(text(i:i))) - 1
       if (d < 0 .or. d >= ishft(1, bits)) ok = .false.
+      high = ior(ishft(high, bits), ishft(value, bits - 64))
       value = ior(ishft(value, bits), int(max(d, 0), int64))
     end do
   end subroutine read_bits
@@ -958,18 +1087,17 @@ contains
     integer, intent(in) :: n, places, base
     integer(int64), intent(in) :: bytes, address
     logical, intent(out) :: ok
-    character(len=1320) :: text
+    character(len=long_limit + 20) :: text
     character(len=1) :: letter
     integer :: i, k, exponent, sign
     logical :: has_point, has_exponent
-    real(real64) :: value
     if (base /= b_real) then
       ok = .false.
       return
     end if
     ok = .true.
     if (n == 0) then
-      call store_real(0.0_real64, bytes, address)
+      call store_real('0', bytes, address, ok)
       return
     end if
     has_point = .false.
@@ -983,8 +1111,7 @@ contains
       if (letter == 'I' .or. letter == 'N') then     ! Inf, NaN
         k = index(field(1:n), '(') - 1               ! NaN(0x33)
         if (k < 1 .or. field(n:n) /= ')') k = n
-        call read_number(field(1:k), value, ok)
-        if (ok) call store_real(value, bytes, address)
+        call store_real(field(1:k), bytes, address, ok)
         return
       end if
       if (index('EDQ', letter) > 0 .or. (index('+-', letter) > 0 .and. i > 1)) then
@@ -1016,8 +1143,7 @@ contains
     text(k + 1:k + 1) = 'e'
     call write_number(int(exponent, int64), text(k + 2:), i)
     k = k + 1 + i
-    if (ok) call read_number(text(1:k), value, ok)
-    if (ok) call store_real(value, bytes, address)
+    if (ok) call store_real(text(1:k), bytes, address, ok)
   end subroutine read_real
 
   ! ------ Lists: format *
@@ -1045,10 +1171,11 @@ contains
       if (bytes == 1) width = 4
       if (bytes == 2) width = 6
       if (bytes == 8) width = 20
+      if (bytes == 16) width = 40
       edit = edit_record('I', width, -1, -1)
-      call put_integer(integer_at(address, bytes), edit, state(now)%mode, field, n)
+      call put_whole_number(bytes, address, edit, n)
     case (b_real)
-      call put_list_real(real_at(address, bytes), int(bytes), 7 + 9*int(bytes)/4, state(now)%mode, field, n)
+      call put_list_real(real_at(address, bytes), list_width(bytes), state(now)%mode, field, n)
     case default
       call put_list_complex(bytes, address, n)
     end select
@@ -1056,6 +1183,14 @@ contains
     if (state(now)%is_group .and. base == b_complex) n = len_trim(field(1:n))
     call put(field(1:n))
   end subroutine write_list_item
+
+  function list_width(bytes) result(width)           ! of a real number
+    integer(int64), intent(in) :: bytes
+    integer :: width
+    width = 7 + 9*int(bytes)/4
+    if (bytes == 10) width = 30
+    if (bytes == 16) width = 45
+  end function list_width
 
   subroutine put_delimited(bytes, address)           ! 'it''s'
     integer(int64), intent(in) :: bytes, address
@@ -1073,14 +1208,14 @@ contains
   subroutine put_list_complex(bytes, address, n)
     integer(int64), intent(in) :: bytes, address
     integer, intent(out) :: n
-    character(len=60) :: first, second
+    character(len=80) :: first, second
     character(len=1) :: separator
     integer :: a, b, width, i
     separator = ','
     if (state(now)%mode%has_comma) separator = ';'
-    call put_list_real(real_at(address, bytes/2), int(bytes/2), -1, state(now)%mode, first, a)
-    call put_list_real(real_at(address + bytes/2, bytes/2), int(bytes/2), -1, state(now)%mode, second, b)
-    width = 2*(7 + 9*int(bytes)/8) + 3
+    call put_list_real(real_at(address, bytes/2), -1, state(now)%mode, first, a)
+    call put_list_real(real_at(second_part(bytes, address), bytes/2), -1, state(now)%mode, second, b)
+    width = 2*list_width(bytes/2) + 3
     n = max(width, a + b + 3)
     do i = 1, n
       field(i:i) = ' '
@@ -1270,8 +1405,7 @@ contains
       call read_logical(state(now)%value, value, ok)
       if (ok) call store_integer(value, bytes, address)
     case (b_integer)
-      call read_number(state(now)%value, value, ok)
-      if (ok) call store_integer(value, bytes, address)
+      call read_whole_number(state(now)%value, bytes, address, ok)
     case (b_real)
       field(1:n) = state(now)%value(1:n)
       call read_real(n, 0, base, bytes, address, ok)
@@ -1286,7 +1420,7 @@ contains
         call read_real(i, 0, b_real, bytes/2, address, ok)
         i = n - middle - 1
         field(1:i) = state(now)%value(middle + 1:n - 1)
-        if (ok) call read_real(i, 0, b_real, bytes/2, address + bytes/2, ok)
+        if (ok) call read_real(i, 0, b_real, bytes/2, second_part(bytes, address), ok)
       end if
     end select
     if (ok) return

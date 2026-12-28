@@ -1,0 +1,326 @@
+!> Operations of the compiler with numbers that have 16 bytes: real numbers of the kinds 10 and 16, see fortrt_wide_numbers,
+!> and integers of the kind 16. operation is the number that it has in ffc (src/ir.f90).
+module fortrt_wide
+  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, pack_short, add_numbers, &
+                                 multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
+                                 integer_of_number
+  implicit none
+  private
+  public :: operate, compare, change_sign, root, from_real, to_real, from_integer, to_integer, change_kind, &
+            operate_long, negate_long, shift_long, compare_long, long_from_real, long_to_real, long_from_wide, &
+            long_to_wide, long_from_integer
+
+  integer, parameter :: o_add = 16, o_subtract = 17, o_multiply = 18, o_divide = 19, o_remainder = 20
+  integer, parameter :: o_and = 21, o_or = 22, o_xor = 23, o_shift_left = 24, o_shift_right = 25
+  integer, parameter :: o_equal = 27, o_not_equal = 28, o_less = 29, o_less_equal = 30, o_greater = 31, o_greater_equal = 32
+  integer(int64), parameter :: low_half = 4294967295_int64
+
+contains
+
+  subroutine operate(operation, kind, c, b, a)       ! c = a + b
+    integer, intent(in) :: operation, kind
+    integer(int64), intent(in) :: b(2), a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x, y, z
+    call unpack_wide(kind, a(1), a(2), x)
+    call unpack_wide(kind, b(1), b(2), y)
+    select case (operation)
+    case (o_add)
+      call add_numbers(x, y, z)
+    case (o_subtract)
+      y%is_negative = .not. y%is_negative
+      call add_numbers(x, y, z)
+    case (o_multiply)
+      call multiply_numbers(x, y, z)
+    case default
+      call divide_numbers(x, y, z)
+    end select
+    call pack_wide(kind, z, c(1), c(2))
+  end subroutine operate
+
+  function holds(operation, order) result(answer)
+    integer, intent(in) :: operation, order          ! order: 2 if one is no number
+    integer :: answer
+    logical :: is_true
+    select case (operation)
+    case (o_equal)
+      is_true = order == 0
+    case (o_not_equal)
+      is_true = order /= 0
+    case (o_less)
+      is_true = order == -1
+    case (o_less_equal)
+      is_true = order <= 0
+    case (o_greater)
+      is_true = order == 1
+    case default
+      is_true = order == 0 .or. order == 1
+    end select
+    answer = merge(1, 0, is_true)
+  end function holds
+
+  function compare(operation, kind, b, a) result(answer)
+    integer, intent(in) :: operation, kind
+    integer(int64), intent(in) :: b(2), a(2)
+    integer :: answer
+    type(wide_number) :: x, y
+    call unpack_wide(kind, a(1), a(2), x)
+    call unpack_wide(kind, b(1), b(2), y)
+    answer = holds(operation, compare_numbers(x, y))
+  end function compare
+
+  subroutine change_sign(kind, c, a)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    c(1) = a(1)
+    c(2) = ieor(a(2), ishft(1_int64, merge(15, 63, kind == 10)))
+  end subroutine change_sign
+
+  subroutine root(kind, c, a)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x, z
+    call unpack_wide(kind, a(1), a(2), x)
+    call root_of_number(x, z)
+    call pack_wide(kind, z, c(1), c(2))
+  end subroutine root
+
+  subroutine from_real(kind, c, a)
+    integer, intent(in) :: kind
+    real(real64), intent(in) :: a
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call unpack_short(8, transfer(a, 0_int64), x)
+    call pack_wide(kind, x, c(1), c(2))
+  end subroutine from_real
+
+  subroutine to_real(kind, to, bits, a)              ! to: kind 4 or 8, whose bits the result has
+    integer, intent(in) :: kind, to
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: bits
+    type(wide_number) :: x
+    call unpack_wide(kind, a(1), a(2), x)
+    call pack_short(to, x, bits)
+  end subroutine to_real
+
+  subroutine from_integer(kind, c, a)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call number_of_integer(shifta(a, 63), a, x)
+    call pack_wide(kind, x, c(1), c(2))
+  end subroutine from_integer
+
+  function to_integer(kind, a) result(value)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a(2)
+    integer(int64) :: value, high
+    type(wide_number) :: x
+    call unpack_wide(kind, a(1), a(2), x)
+    call integer_of_number(x, high, value)
+    if (high /= shifta(value, 63)) value = -huge(value) - 1      ! as the processor does
+  end function to_integer
+
+  subroutine change_kind(kind, to, c, a)
+    integer, intent(in) :: kind, to
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call unpack_wide(kind, a(1), a(2), x)
+    call pack_wide(to, x, c(1), c(2))
+  end subroutine change_kind
+
+  ! ------ Integers. a(1) has the lower half
+
+  pure function sum_of(a, b) result(sum)             ! without the bit that has no place
+    integer(int64), intent(in) :: a, b
+    integer(int64) :: sum, low
+    low = iand(a, low_half) + iand(b, low_half)
+    sum = ior(ishft(ishft(a, -32) + ishft(b, -32) + ishft(low, -32), 32), iand(low, low_half))
+  end function sum_of
+
+  pure function is_below(a, b) result(answer)        ! as numbers without a sign
+    integer(int64), intent(in) :: a, b
+    logical :: answer
+    answer = ieor(a, ishft(1_int64, 63)) < ieor(b, ishft(1_int64, 63))
+  end function is_below
+
+  pure function long_sum(a, b) result(c)
+    integer(int64), intent(in) :: a(2), b(2)
+    integer(int64) :: c(2)
+    c(1) = sum_of(a(1), b(1))
+    c(2) = sum_of(a(2), b(2))
+    if (is_below(c(1), a(1))) c(2) = sum_of(c(2), 1_int64)
+  end function long_sum
+
+  pure function negated(a) result(c)
+    integer(int64), intent(in) :: a(2)
+    integer(int64) :: c(2)
+    c = long_sum(not(a), [1_int64, 0_int64])
+  end function negated
+
+  pure function long_product(a, b) result(c)
+    integer(int64), intent(in) :: a(2), b(2)
+    integer(int64) :: c(2), x(0:3), y(0:3), z(0:4), part
+    integer :: i, k
+    do i = 0, 3
+      x(i) = ibits(a(shiftr(i, 1) + 1), 32*iand(i, 1), 32)
+      y(i) = ibits(b(shiftr(i, 1) + 1), 32*iand(i, 1), 32)
+    end do
+    z = 0
+    do i = 0, 3
+      do k = 0, 3 - i
+        ! the product of two halves in two steps, because it can have 64 bits
+        part = x(i)*iand(y(k), 65535_int64)
+        z(i + k) = z(i + k) + iand(part, low_half)
+        z(i + k + 1) = z(i + k + 1) + ishft(part, -32)
+        part = x(i)*ishft(y(k), -16)
+        z(i + k) = z(i + k) + iand(ishft(part, 16), low_half)
+        z(i + k + 1) = z(i + k + 1) + ishft(part, -16)
+      end do
+    end do
+    do i = 0, 3
+      z(i + 1) = z(i + 1) + ishft(z(i), -32)
+      z(i) = iand(z(i), low_half)
+    end do
+    c(1) = ior(z(0), ishft(z(1), 32))
+    c(2) = ior(z(2), ishft(z(3), 32))
+  end function long_product
+
+  pure subroutine long_divide(a, b, quotient, rest)  ! towards 0
+    integer(int64), intent(in) :: a(2), b(2)
+    integer(int64), intent(out) :: quotient(2), rest(2)
+    integer(int64) :: x(2), y(2)
+    integer :: i
+    logical :: is_out
+    x = a
+    y = b
+    if (a(2) < 0) x = negated(a)
+    if (b(2) < 0) y = negated(b)
+    rest = 0
+    do i = 1, 128
+      is_out = rest(2) < 0
+      rest(2) = ior(ishft(rest(2), 1), ishft(rest(1), -63))
+      rest(1) = ior(ishft(rest(1), 1), ishft(x(2), -63))
+      x(2) = ior(ishft(x(2), 1), ishft(x(1), -63))
+      x(1) = ishft(x(1), 1)
+      if (is_out .or. .not. (is_below(rest(2), y(2)) .or. (rest(2) == y(2) .and. is_below(rest(1), y(1))))) then
+        rest = long_sum(rest, negated(y))
+        x(1) = ior(x(1), 1_int64)
+      end if
+    end do
+    quotient = x
+    if (a(2) < 0 .neqv. b(2) < 0) quotient = negated(x)
+    if (a(2) < 0) rest = negated(rest)
+  end subroutine long_divide
+
+  subroutine operate_long(operation, c, b, a)
+    integer, intent(in) :: operation
+    integer(int64), intent(in) :: b(2), a(2)
+    integer(int64), intent(inout) :: c(2)
+    integer(int64) :: x(2), y(2), quotient(2), rest(2)
+    x = a
+    y = b
+    select case (operation)
+    case (o_add)
+      c = long_sum(x, y)
+    case (o_subtract)
+      c = long_sum(x, negated(y))
+    case (o_multiply)
+      c = long_product(x, y)
+    case (o_divide, o_remainder)
+      if (all(y == 0)) x(1) = x(1)/y(1)              ! stops as for other integers
+      call long_divide(x, y, quotient, rest)
+      c = quotient
+      if (operation == o_remainder) c = rest
+    case (o_and)
+      c = iand(x, y)
+    case (o_or)
+      c = ior(x, y)
+    case default
+      c = ieor(x, y)
+    end select
+  end subroutine operate_long
+
+  subroutine negate_long(c, a)
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    integer(int64) :: x(2)
+    x = a
+    c = negated(x)
+  end subroutine negate_long
+
+  subroutine shift_long(operation, is_signed, c, count, a)       ! is_signed = 0: a shift to the right fills with zeros
+    integer, intent(in) :: operation, is_signed, count
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    integer(int64) :: x(2), fill
+    integer :: places
+    x = a
+    places = iand(count, 127)
+    if (operation == o_shift_left) then
+      if (places >= 64) c = [0_int64, ishft(x(1), places - 64)]
+      if (places < 64) c = [ishft(x(1), places), ior(ishft(x(2), places), ishft(x(1), places - 64))]
+      return
+    end if
+    fill = 0
+    if (is_signed /= 0) fill = shifta(x(2), 63)
+    if (places >= 64) c = [ior(ishft(x(2), 64 - places), ishft(fill, 128 - places)), fill]
+    if (places < 64) c = [ior(ishft(x(1), -places), ishft(x(2), 64 - places)), ior(ishft(x(2), -places), ishft(fill, 64 - places))]
+  end subroutine shift_long
+
+  function compare_long(operation, b, a) result(answer)
+    integer, intent(in) :: operation
+    integer(int64), intent(in) :: b(2), a(2)
+    integer :: answer, order
+    order = 0
+    if (a(2) < b(2) .or. (a(2) == b(2) .and. is_below(a(1), b(1)))) order = -1
+    if (a(2) > b(2) .or. (a(2) == b(2) .and. is_below(b(1), a(1)))) order = 1
+    answer = holds(operation, order)
+  end function compare_long
+
+  subroutine long_from_integer(c, a)
+    integer(int64), intent(in) :: a
+    integer(int64), intent(inout) :: c(2)
+    c = [a, shifta(a, 63)]
+  end subroutine long_from_integer
+
+  subroutine long_from_real(c, a)
+    real(real64), intent(in) :: a
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call unpack_short(8, transfer(a, 0_int64), x)
+    call integer_of_number(x, c(2), c(1))
+  end subroutine long_from_real
+
+  subroutine long_to_real(to, bits, a)
+    integer, intent(in) :: to
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: bits
+    type(wide_number) :: x
+    call number_of_integer(a(2), a(1), x)
+    call pack_short(to, x, bits)
+  end subroutine long_to_real
+
+  subroutine long_from_wide(kind, c, a)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call unpack_wide(kind, a(1), a(2), x)
+    call integer_of_number(x, c(2), c(1))
+  end subroutine long_from_wide
+
+  subroutine long_to_wide(kind, c, a)
+    integer, intent(in) :: kind
+    integer(int64), intent(in) :: a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x
+    call number_of_integer(a(2), a(1), x)
+    call pack_wide(kind, x, c(1), c(2))
+  end subroutine long_to_wide
+end module fortrt_wide
