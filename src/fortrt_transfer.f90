@@ -111,7 +111,7 @@ module fortrt_transfer
   integer, parameter :: transfer_limit = 40
   type(transfer_record) :: state(transfer_limit)
   integer :: now = 0                                 ! the present statement
-  integer :: last_new = -9                           ! number that newunit= gave
+  integer, parameter :: first_new = -10              ! number that newunit= gives, further ones below it
   integer :: scratch_files = 0
   character(len=5400) :: field
   integer, parameter :: values_limit = 100
@@ -2343,8 +2343,10 @@ contains
     call check_open()
     if (state(now)%status /= 0) return
     if (.not. state(now)%has_number) then
-      last_new = last_new - 1
-      state(now)%number = last_new
+      state(now)%number = first_new                  ! the first free one, as with gfortran
+      do while (find_unit(state(now)%number) > 0)
+        state(now)%number = state(now)%number - 1
+      end do
     end if
     u = find_unit(state(now)%number)
     is_same = .false.

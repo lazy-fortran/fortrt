@@ -740,7 +740,7 @@ contains
     p = one
     q = zero
     term = one
-    do k = 1, 60
+    do k = 1, merge(60, 0, x < 1.0e40_real64)
       s = (term*real(4*n*n - (2*k - 1)**2, real64))/(8*k*x)
       if (abs(s%high) > abs(term%high)) exit
       term = s
@@ -770,7 +770,11 @@ contains
       u = v
       v = -r
     end if
-    r = root(per_pi/x)
+    if (x < 1.0e200_real64) then
+      r = root(per_pi/x)
+    else                                             ! the division would overflow
+      r = times_power(root(per_pi/(x*2.0_real64**(-300))), -150)
+    end if
     j = r*(p*u - q*v)
     y = r*(p*v + q*u)
   end subroutine far_values

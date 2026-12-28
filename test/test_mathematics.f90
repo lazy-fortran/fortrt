@@ -113,6 +113,9 @@ contains
         call expect('degrees', abs(sind_r8(30.0_real64) - 0.5_real64) <= 0 .and. abs(cosd_r8(90.0_real64)) <= 0 .and. &
             abs(tand_r8(45.0_real64) - 1) <= 0 .and. abs(sind_r8(180.0_real64)) <= 0)
         call expect('log10', abs(log10_r8(1000.0_real64) - 3) <= 0 .and. log10_r8(zero) < -huge(x))
+        ! gfortran 16 with real(16)
+        call expect('Bessel functions of huge numbers', abs(bessel_y0_r8(9.986005597900840e307_real64) - &
+            7.983642864915490948515737459193103e-155_real64) <= 1.0e-169_real64)
     end subroutine check_special
 
     pure logical function is_none(x)
