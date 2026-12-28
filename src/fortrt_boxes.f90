@@ -2,12 +2,14 @@
 !> descriptor of ISO_Fortran_binding.h.
 module fortrt_boxes
   use, intrinsic :: iso_fortran_env, only: int64
+  use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_temporaries, only: take
+  use fortrt_stop, only: fail
   implicit none
   private
   public :: fortrt_box, lower, extent, stride
   public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, new_array, address_of, copy_bytes, &
-            is_contiguous_any
+            is_contiguous_any, bound, bounds, fortrt_take_memory, fortrt_give_memory
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
@@ -16,6 +18,7 @@ module fortrt_boxes
     integer(int64) :: dimension(3, 15)               !! exists only up to rank
   end type fortrt_box
   integer, parameter :: lower = 1, extent = 2, stride = 3
+  integer, parameter :: rule_size = 0, rule_lower = 1, rule_one = 3
 
   interface
     subroutine fortrt_take_memory(bytes, address)
@@ -44,6 +47,41 @@ contains
       count = count*box%dimension(extent, k)
     end do
   end function count_elements
+
+  !> size, lbound or ubound of one dimension of an array with a rank that only the box knows
+  function bound(box, k, rule) result(value)
+    type(fortrt_box), intent(in) :: box
+    integer, intent(in) :: k, rule
+    integer(int64) :: value
+    if (k < 1 .or. k > box%rank) call fail('the array has no such dimension')
+    value = 1
+    if (rule == rule_one) return
+    value = box%dimension(extent, k)
+    if (rule == rule_size) return
+    if (value == 0) then
+      if (rule == rule_lower) value = 1
+    else if (rule == rule_lower) then
+      value = box%dimension(lower, k)
+    else
+      value = box%dimension(lower, k) + value - 1
+    end if
+  end function bound
+
+  !> The same for all dimensions, as integers with this number of bytes
+  subroutine bounds(result, box, rule, bytes)
+    type(fortrt_box), intent(inout) :: result
+    type(fortrt_box), intent(in) :: box
+    integer, intent(in) :: rule, bytes
+    integer(int64), target :: value
+    integer(int64) :: shape(1)
+    integer :: k
+    shape(1) = box%rank
+    call new_array(result, int(bytes, int64), 1, shape)
+    do k = 1, box%rank
+      value = bound(box, k, rule)
+      call fortrt_copy_memory(result%address + (k - 1)*bytes, transfer(c_loc(value), value), int(bytes, int64))
+    end do
+  end subroutine bounds
 
   subroutine copy_bytes(to, from, bytes)             ! addresses
     integer(int64), intent(in) :: to, from, bytes
@@ -149,7 +187,6 @@ contains
   end subroutine keep_text
 
   function address_of(text) result(address)
-    use, intrinsic :: iso_c_binding, only: c_loc
     character(len=*), intent(in), target :: text
     integer(int64) :: address
     address = transfer(c_loc(text), address)
