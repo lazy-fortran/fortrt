@@ -190,7 +190,7 @@ contains
     end if
   end function exp_pair
 
-  pure elemental function log_pair(a) result(c)      ! a > 0. One step of Newton's method from the logarithm of the processor's digits
+  pure elemental function log_pair(a) result(c)      ! a > 0. One step of Newton's method from log of the first part
     type(pair), intent(in) :: a
     type(pair) :: c, m, y
     integer(int64) :: bits

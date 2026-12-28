@@ -4,7 +4,8 @@ module fortrt_transfer
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, lower, extent, stride, count_elements, copy_elements, address_of
-  use fortrt_edit, only: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_unsigned, put_bits, put_real, put_list_real, &
+  use fortrt_edit, only: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_unsigned, put_bits, &
+               put_real, put_list_real, &
                          long_limit
   use fortrt_number, only: read_number, write_number
   use fortrt_stop, only: fail
@@ -16,9 +17,11 @@ module fortrt_transfer
                           a_direct, a_stream
   implicit none
   private
-  public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, close_defined, start,  item, items, get_number, get_text, finish, finish_program
-  public :: state, now, o_write, b_character, b_wide_text, b_unsigned, b_kind_10, is_kind_10, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
-            integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
+  public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, &
+               close_defined, start,  item, items, get_number, get_text, finish, finish_program
+  public :: state, now, o_write, b_character, b_wide_text, b_unsigned, b_kind_10, is_kind_10, put, end_line, next_line, &
+               next_letter, letter_behind, step, skip_to_value, is_comma, &
+            integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line     ! for fortrt_namelist
 
   interface
     ! Between them no other thread can be in a statement for input or output

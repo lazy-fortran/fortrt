@@ -7,7 +7,8 @@ module fortrt_random
   use fortrt_clock, only: nanoseconds, real_time
   implicit none
   private
-  public :: random_number_r4, random_number_r8, random_number_i8, random_number_u8, random_number_u4, random_number_u2, random_number_u1, &
+  public :: random_number_r4, random_number_r8, random_number_i8, random_number_u8, random_number_u4, random_number_u2, &
+               random_number_u1, &
              random_seed_any, random_init_any
 
   integer(int64) :: state(4) = 0

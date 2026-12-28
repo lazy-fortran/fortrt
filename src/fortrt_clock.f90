@@ -6,7 +6,8 @@ module fortrt_clock
   use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
   implicit none
   private
-  public :: nanoseconds, real_time, steady_time, cpu_time_r8, system_clock_i4, system_clock_i8, system_clock_r8, date_and_time_any, &
+  public :: nanoseconds, real_time, steady_time, cpu_time_r8, system_clock_i4, system_clock_i8, system_clock_r8, &
+               date_and_time_any, &
             split_time, find_offset, fill_numbers
 
   integer, parameter :: real_time = 0, steady_time = 1, used_time = 2          !! clocks of Linux

@@ -515,7 +515,8 @@ contains
     type(pair) :: s, square, w
     real(real64), parameter :: up(13) = [1.0_real64, -1.0_real64, 1.0_real64, -1.0_real64, 1.0_real64, -691.0_real64, 1.0_real64, &
       -3617.0_real64, 43867.0_real64, -174611.0_real64, 77683.0_real64, -236364091.0_real64, 657931.0_real64]
-    real(real64), parameter :: down(13) = [12.0_real64, 360.0_real64, 1260.0_real64, 1680.0_real64, 1188.0_real64, 360360.0_real64, &
+    real(real64), parameter :: down(13) = [12.0_real64, 360.0_real64, 1260.0_real64, 1680.0_real64, 1188.0_real64, &
+        360360.0_real64, &
       156.0_real64, 122400.0_real64, 244188.0_real64, 125400.0_real64, 5796.0_real64, 1506960.0_real64, 300.0_real64]
     integer :: i
     w = one/z
