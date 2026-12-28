@@ -4,7 +4,7 @@ module fortrt_namelist
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_boxes, only: fortrt_box, lower_bound => lower, extent, stride
   use fortrt_number, only: write_number
-  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
+  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_unsigned, is_kind_10, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
                              is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line
   implicit none
   private
@@ -52,7 +52,7 @@ contains
     parts(count)%address = box%address
     parts(count)%offset = 0
     parts(count)%bytes = box%length
-    if (base > b_kind_10 .and. base /= b_wide_text) then
+    if (is_kind_10(base)) then
       parts(count)%base = base - b_kind_10
       parts(count)%bytes = box%length/16*10
     end if
@@ -111,7 +111,7 @@ contains
   function has_value(p) result(answer)               ! no object with components
     integer, intent(in) :: p
     logical :: answer
-    answer = parts(p)%base < b_derived .or. parts(p)%base == b_wide_text
+    answer = parts(p)%base < b_derived .or. parts(p)%base == b_wide_text .or. parts(p)%base == b_unsigned
   end function has_value
 
   ! ------ Output

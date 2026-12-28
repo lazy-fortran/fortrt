@@ -7,7 +7,8 @@ module fortrt_random
   use fortrt_clock, only: nanoseconds, real_time
   implicit none
   private
-  public :: random_number_r4, random_number_r8, random_number_i8, random_seed_any, random_init_any
+  public :: random_number_r4, random_number_r8, random_number_i8, random_number_u8, random_number_u4, random_number_u2, random_number_u1, &
+             random_seed_any, random_init_any
 
   integer(int64) :: state(4) = 0
   logical :: is_seeded = .false.
@@ -72,6 +73,29 @@ contains
     integer(int64), intent(out) :: harvest
     call draw(harvest)
   end subroutine random_number_i8
+
+  subroutine random_number_u8(harvest)               ! for the smaller kinds the first bits of the same number
+    integer(int64), intent(out) :: harvest
+    call draw(harvest)
+  end subroutine random_number_u8
+
+  subroutine random_number_u4(harvest)
+    integer(int64), intent(out) :: harvest
+    call draw(harvest)
+    harvest = ishft(harvest, -32)
+  end subroutine random_number_u4
+
+  subroutine random_number_u2(harvest)
+    integer(int64), intent(out) :: harvest
+    call draw(harvest)
+    harvest = ishft(harvest, -48)
+  end subroutine random_number_u2
+
+  subroutine random_number_u1(harvest)
+    integer(int64), intent(out) :: harvest
+    call draw(harvest)
+    harvest = ishft(harvest, -56)
+  end subroutine random_number_u1
 
   subroutine random_seed_any(size, put, get)
     integer(int64), intent(out), optional :: size

@@ -6,7 +6,8 @@ module fortrt_wide_numbers
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: wide_number, c_zero, c_finite, c_infinite, c_nan, open_number, unpack_wide, pack_wide, unpack_short, pack_short, &
+  public :: wide_number, c_zero, c_finite, c_infinite, c_nan, open_number, unpack_wide, pack_wide, unpack_short, &
+            negate_bits, pack_short, &
             add_numbers, multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
             integer_of_number, read_wide, find_wide_digits, digit_limit
 

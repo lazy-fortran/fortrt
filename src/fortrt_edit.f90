@@ -2,10 +2,11 @@
 module fortrt_edit
   use, intrinsic :: iso_fortran_env, only: int64, real64
   use fortrt_number, only: write_number, write_fixed, write_scientific, round_digits
-  use fortrt_wide_numbers, only: wide_number, unpack_short, find_wide_digits, digit_limit, c_nan, c_infinite, c_zero
+  use fortrt_wide_numbers, only: wide_number, unpack_short, find_wide_digits, negate_bits, digit_limit, c_nan, c_infinite, c_zero
   implicit none
   private
-  public :: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_bits, put_real, put_list_real, long_limit
+  public :: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_unsigned, put_bits, put_real, put_list_real, &
+            long_limit
 
   integer, parameter :: long_limit = 5400            ! characters of any number. huge(1.0_16) has 4932 digits
 
@@ -90,18 +91,33 @@ contains
     type(mode_record), intent(in) :: mode
     character(len=*), intent(inout) :: text
     integer, intent(out) :: n
+    integer(int64) :: own_high, own_low
+    own_high = high
+    own_low = low
+    if (high < 0) call negate_bits(own_high, own_low)
+    call put_parts(own_high, own_low, high < 0, edit, mode, text, n)
+  end subroutine put_long
+
+  subroutine put_unsigned(high, low, edit, mode, text, n)        ! an integer without sign
+    integer(int64), intent(in) :: high, low
+    type(edit_record), intent(in) :: edit
+    type(mode_record), intent(in) :: mode
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: n
+    call put_parts(high, low, .false., edit, mode, text, n)
+  end subroutine put_unsigned
+
+  subroutine put_parts(high, low, is_negative, edit, mode, text, n)
+    integer(int64), intent(in) :: high, low          ! of the absolute value
+    logical, intent(in) :: is_negative
+    type(edit_record), intent(in) :: edit
+    type(mode_record), intent(in) :: mode
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: n
     character(len=40) :: digits
     integer(int64) :: part(4), rest                  ! 32 bits each
     integer :: length, i, k
     part = [iand(low, 4294967295_int64), ishft(low, -32), iand(high, 4294967295_int64), ishft(high, -32)]
-    if (high < 0) then
-      rest = 1
-      do i = 1, 4
-        rest = rest + 4294967295_int64 - part(i)
-        part(i) = iand(rest, 4294967295_int64)
-        rest = ishft(rest, -32)
-      end do
-    end if
     k = len(digits)
     do
       rest = 0
@@ -114,14 +130,14 @@ contains
       if (all(part == 0)) exit
       k = k - 1
     end do
-    if (high < 0) then
+    if (is_negative) then
       k = k - 1
       digits(k:k) = '-'
     end if
     length = len(digits) - k + 1
     digits(1:length) = digits(k:)
     call put_digits(digits, length, edit, mode, text, n)
-  end subroutine put_long
+  end subroutine put_parts
 
   subroutine put_digits(digits, length, edit, mode, text, n)
     character(len=*), intent(in) :: digits           ! with a minus sign for negative numbers
