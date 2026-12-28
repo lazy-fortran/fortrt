@@ -181,7 +181,9 @@ contains
     character(len=4096), target :: text
     text = achar(0)
     error = error_of(s_directory, address_of(text), len(text, int64), 0_int64)
-    c = text(1:index(text, achar(0)) - 1)
+    c = ' '
+    if (index(text, achar(0)) - 1 > len(c)) error = 34         ! ERANGE
+    if (error == 0) c = text(1:index(text, achar(0)) - 1)
   end function getcwd_any
 
   subroutine call_getcwd_any(c, status)

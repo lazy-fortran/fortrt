@@ -49,7 +49,7 @@ contains
         needs_comma = .false.
         if (is_constant) then
           call next(text, c)
-          if (c == ')') then
+          if (c == ')' .and. .not. is_old) then
             message = 'Missing item in format'
             exit
           end if
@@ -140,7 +140,7 @@ contains
       c = c_end
       if (at > len(text)) return
       c = text(at:at)
-      if (c == ' ') cycle
+      if (c == ' ' .or. c == achar(9)) cycle
       if (c >= 'a' .and. c <= 'z') c = achar(ichar(c) - 32)
       return
     end do

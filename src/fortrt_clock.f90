@@ -1,12 +1,13 @@
 !> Date, time and the time a program has used, from Linux.
 module fortrt_clock
-  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use, intrinsic :: iso_fortran_env, only: int8, int16, int64, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, stride, extent, copy_bytes
   use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
   implicit none
   private
-  public :: nanoseconds, real_time, steady_time, cpu_time_r8, system_clock_i4, system_clock_i8, system_clock_r8, &
+  public :: nanoseconds, real_time, steady_time, cpu_time_r8, system_clock_i1, system_clock_i2, system_clock_i4, system_clock_i8, &
+               system_clock_r4, system_clock_r8, &
                date_and_time_any, &
             split_time, find_offset, fill_numbers
 
@@ -31,6 +32,21 @@ contains
 
   ! The first argument decides: default integers get milliseconds, others nanoseconds
 
+  subroutine system_clock_i1(count, count_rate, count_max)
+    integer(int64), intent(out), optional :: count, count_max
+    real(real64), intent(out), optional :: count_rate
+    call system_clock_i2(count, count_rate, count_max)
+    if (present(count)) count = -huge(1_int8)
+  end subroutine system_clock_i1
+
+  subroutine system_clock_i2(count, count_rate, count_max)       ! too short for a clock
+    integer(int64), intent(out), optional :: count, count_max
+    real(real64), intent(out), optional :: count_rate
+    if (present(count)) count = -huge(1_int16)
+    if (present(count_rate)) count_rate = 0
+    if (present(count_max)) count_max = 0
+  end subroutine system_clock_i2
+
   subroutine system_clock_i4(count, count_rate, count_max)
     integer(int64), intent(out), optional :: count, count_max
     real(real64), intent(out), optional :: count_rate
@@ -46,6 +62,12 @@ contains
     if (present(count_rate)) count_rate = 1.0e9_real64
     if (present(count_max)) count_max = huge(count_max)
   end subroutine system_clock_i8
+
+  subroutine system_clock_r4(count, count_rate, count_max)
+    integer(int64), intent(out), optional :: count, count_max
+    real(real64), intent(out), optional :: count_rate
+    call system_clock_i4(count, count_rate, count_max)
+  end subroutine system_clock_r4
 
   subroutine system_clock_r8(count, count_rate, count_max)       ! only the rate is asked for, as a real
     integer(int64), intent(out), optional :: count, count_max

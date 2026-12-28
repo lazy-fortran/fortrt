@@ -120,6 +120,7 @@ contains
     if (.not. is_finite(x)) return
     call turn_degrees(x, s, c)
     y = value(s)
+    if (y == 0) y = sign(y, x)
   end function sind_r8
 
   pure elemental function cosd_r8(x) result(y)
@@ -130,6 +131,7 @@ contains
     if (.not. is_finite(x)) return
     call turn_degrees(x, s, c)
     y = value(c)
+    if (y == 0) y = 0                                ! without a sign
   end function cosd_r8
 
   pure elemental function tand_r8(x) result(y)
@@ -150,6 +152,7 @@ contains
     if (.not. is_finite(x)) return
     call turn_halves(x, s, c)
     y = value(s)
+    if (y == 0) y = sign(y, x)
   end function sinpi_r8
 
   pure elemental function cospi_r8(x) result(y)
@@ -160,6 +163,7 @@ contains
     if (.not. is_finite(x)) return
     call turn_halves(x, s, c)
     y = value(c)
+    if (y == 0) y = 0                                ! without a sign
   end function cospi_r8
 
   pure elemental function tanpi_r8(x) result(y)
@@ -245,15 +249,10 @@ contains
     if (abs(z) <= 0) z = sign(z, y)
   end function atan2pi_r8
 
-  pure elemental function atan_r8(y, x) result(z)
-    real(real64), intent(in) :: y
-    real(real64), intent(in), optional :: x
-    real(real64) :: z
-    if (present(x)) then
-      z = atan2_r8(y, x)
-    else
-      z = atan2_r8(y, 1.0_real64)
-    end if
+  pure elemental function atan_r8(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = atan2_r8(x, 1.0_real64)
   end function atan_r8
 
   pure elemental function atand_r8(y, x) result(z)

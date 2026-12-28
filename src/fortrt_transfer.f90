@@ -1373,8 +1373,6 @@ contains
         state(now)%at = state(now)%at + 1
         call read_count(edit%exponent)
       end if
-    else if (index('FEDNSX', letter) > 0 .and. edit%width > 0) then
-      call set_format_error('Period required in format', state(now)%at)
     end if
     state(now)%edit = edit
     state(now)%repeats = count
