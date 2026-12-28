@@ -12,6 +12,7 @@ program test_wide_functions
   complex(r16) :: u, v
   integer :: i, wrong = 0
 
+  call random_init(repeatable=.true., image_distinct=.true.)             ! the limits hold for these arguments
   do i = 1, draws
     call random_number(h)
     x = (h(1) - 0.5_r16)*10
