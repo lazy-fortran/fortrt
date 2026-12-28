@@ -35,6 +35,7 @@ module fortrt_ieee
   public :: ieee_quiet_eq_r8, ieee_quiet_ne_r8, ieee_quiet_lt_r8, ieee_quiet_le_r8, ieee_quiet_gt_r8, ieee_quiet_ge_r8, &
             ieee_signaling_eq_r8, ieee_signaling_ne_r8, ieee_signaling_lt_r8, ieee_signaling_le_r8, ieee_signaling_gt_r8, &
             ieee_signaling_ge_r8
+  public :: signal_invalid, class_of                 ! for fortrt_wide_ieee
   public :: ieee_support_datatype_any, ieee_support_denormal_any, ieee_support_divide_any, ieee_support_inf_any, &
             ieee_support_io_any, ieee_support_nan_any, ieee_support_sqrt_any, ieee_support_standard_any, &
             ieee_support_subnormal_any, ieee_support_underflow_control_any
@@ -47,6 +48,7 @@ module fortrt_ieee
   integer, parameter :: signaling_nan = 1, quiet_nan = 2, negative_inf = 3, negative_normal = 4, negative_subnormal = 5, &
                         negative_zero = 6, positive_zero = 7, positive_subnormal = 8, positive_normal = 9, positive_inf = 10
   integer(int64), parameter :: sign64 = ishft(1_int64, 63), infinity64 = ishft(2047_int64, 52), quiet64 = ishft(1_int64, 51)
+  real(real64), parameter :: whole_limit = 2.0_real64**52                  ! all larger numbers are integers
 
 contains
 
@@ -86,6 +88,10 @@ contains
     ends = .not. btest(state(), flag_bit(flag%number) + mask_distance)
     if (flag_value .and. ends) call signal(int(flag%number))
   end subroutine ieee_set_flag_any
+
+  subroutine signal_invalid()
+    call ieee_set_flag_any(choice(invalid), .true.)
+  end subroutine signal_invalid
 
   subroutine signal(flag)                            ! by an operation, which then ends the program
     integer, intent(in) :: flag
@@ -243,18 +249,6 @@ contains
     value = transfer(bits, x)
   end function ieee_value_r4
 
-  elemental function ieee_is_nan_r8(x) result(answer)
-    real(real64), intent(in) :: x
-    logical :: answer
-    answer = .not. x == x
-  end function ieee_is_nan_r8
-
-  elemental function ieee_is_finite_r8(x) result(answer)
-    real(real64), intent(in) :: x
-    logical :: answer
-    answer = abs(x) <= huge(x)
-  end function ieee_is_finite_r8
-
   elemental function ieee_is_negative_r8(x) result(answer)
     real(real64), intent(in) :: x
     logical :: answer
@@ -278,12 +272,6 @@ contains
     logical :: answer
     answer = abs(x) <= huge(x) .and. (abs(x) >= tiny(x) .or. abs(x) <= 0)
   end function ieee_is_normal_r4
-
-  elemental function ieee_unordered_r8(x, y) result(answer)
-    real(real64), intent(in) :: x, y
-    logical :: answer
-    answer = .not. (x == x .and. y == y)
-  end function ieee_unordered_r8
 
   ! ------ Arithmetic
 
@@ -332,21 +320,6 @@ contains
     x = real(odd(sum%high, sum%low), real32)
   end function ieee_fma_r4
 
-  elemental function ieee_logb_r8(x) result(y)
-    real(real64), intent(in) :: x
-    real(real64) :: y
-    y = abs(x)*abs(x)
-    if (abs(x) <= 0) y = -1/abs(x)
-    if (abs(x) <= huge(x) .and. abs(x) > 0) y = exponent_r8(x) - 1
-  end function ieee_logb_r8
-
-  elemental function ieee_scalb_r8(x, i) result(y)
-    real(real64), intent(in) :: x
-    integer(int64), intent(in) :: i
-    real(real64) :: y
-    y = scale_r8(x, i)
-  end function ieee_scalb_r8
-
   elemental function next(x, step) result(y)         ! step: 1 upwards, -1 downwards
     real(real64), intent(in) :: x
     integer(int64), intent(in) :: step
@@ -385,18 +358,6 @@ contains
     y = transfer(bits, x)
   end function next_short
 
-  elemental function ieee_next_up_r8(x) result(y)
-    real(real64), intent(in) :: x
-    real(real64) :: y
-    y = next(x, 1_int64)
-  end function ieee_next_up_r8
-
-  elemental function ieee_next_down_r8(x) result(y)
-    real(real64), intent(in) :: x
-    real(real64) :: y
-    y = next(x, -1_int64)
-  end function ieee_next_down_r8
-
   elemental function ieee_next_up_r4(x) result(y)
     real(real32), intent(in) :: x
     real(real32) :: y
@@ -409,15 +370,6 @@ contains
     y = next_short(x, -1_int64)
   end function ieee_next_down_r4
 
-  elemental function ieee_next_after_r8(x, y) result(z)
-    real(real64), intent(in) :: x, y
-    real(real64) :: z
-    z = x
-    if (.not. y == y) z = y
-    if (x < y) z = next(x, 1_int64)
-    if (x > y) z = next(x, -1_int64)
-  end function ieee_next_after_r8
-
   elemental function ieee_next_after_r4(x, y) result(z)
     real(real32), intent(in) :: x
     real(real64), intent(in) :: y                    ! of any kind
@@ -427,6 +379,163 @@ contains
     if (x < y) z = next_short(x, 1_int64)
     if (x > y) z = next_short(x, -1_int64)
   end function ieee_next_after_r4
+
+  elemental function ieee_real_i8(a) result(x)
+    integer(int64), intent(in) :: a
+    real(real64) :: x
+    x = real(a, real64)
+  end function ieee_real_i8
+
+  ! ------ Questions about the arithmetic. 
+
+  pure function ieee_support_flag_any(flag, x) result(answer)
+    type(choice), intent(in) :: flag
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = flag%number > 0
+    if (present(x)) answer = x%length <= 8           ! the operations of kinds 10 and 16 set no flags
+  end function ieee_support_flag_any
+
+  elemental function ieee_support_halting_any(flag) result(answer)
+    type(choice), intent(in) :: flag
+    logical :: answer
+    answer = flag%number > 0
+  end function ieee_support_halting_any
+
+  pure function ieee_support_rounding_any(round_value, x) result(answer)
+    type(choice), intent(in) :: round_value
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = round_value%number <= 4
+    if (.not. present(x)) return
+    if (x%length > 8) answer = round_value%number == 1       ! they always round to the nearest number
+  end function ieee_support_rounding_any
+
+  pure function ieee_support_datatype_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_datatype_any
+
+  pure function ieee_support_denormal_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_denormal_any
+
+  pure function ieee_support_divide_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_divide_any
+
+  pure function ieee_support_inf_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_inf_any
+
+  pure function ieee_support_io_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_io_any
+
+  pure function ieee_support_nan_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_nan_any
+
+  pure function ieee_support_sqrt_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_sqrt_any
+
+  pure function ieee_support_standard_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_standard_any
+
+  pure function ieee_support_subnormal_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 16
+  end function ieee_support_subnormal_any
+
+  pure function ieee_support_underflow_control_any(x) result(answer)
+    type(fortrt_box), intent(in), optional :: x
+    logical :: answer
+    answer = .true.
+    if (present(x)) answer = x%length <= 8
+  end function ieee_support_underflow_control_any
+
+  ! ------ From here on tools/make_wide.f90 writes the functions for kind 16
+
+  elemental function ieee_is_nan_r8(x) result(answer)
+    real(real64), intent(in) :: x
+    logical :: answer
+    answer = .not. x == x
+  end function ieee_is_nan_r8
+
+  elemental function ieee_is_finite_r8(x) result(answer)
+    real(real64), intent(in) :: x
+    logical :: answer
+    answer = abs(x) <= huge(x)
+  end function ieee_is_finite_r8
+
+  elemental function ieee_unordered_r8(x, y) result(answer)
+    real(real64), intent(in) :: x, y
+    logical :: answer
+    answer = .not. (x == x .and. y == y)
+  end function ieee_unordered_r8
+
+  elemental function ieee_logb_r8(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = abs(x)*abs(x)
+    if (abs(x) <= 0) y = -1/abs(x)
+    if (abs(x) <= huge(x) .and. abs(x) > 0) y = exponent_r8(x) - 1
+  end function ieee_logb_r8
+
+  elemental function ieee_scalb_r8(x, i) result(y)
+    real(real64), intent(in) :: x
+    integer(int64), intent(in) :: i
+    real(real64) :: y
+    y = scale_r8(x, i)
+  end function ieee_scalb_r8
+
+  elemental function ieee_next_up_r8(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = next(x, 1_int64)
+  end function ieee_next_up_r8
+
+  elemental function ieee_next_down_r8(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = next(x, -1_int64)
+  end function ieee_next_down_r8
+
+  elemental function ieee_next_after_r8(x, y) result(z)
+    real(real64), intent(in) :: x, y
+    real(real64) :: z
+    z = x
+    if (.not. y == y) z = y
+    if (x < y) z = next(x, 1_int64)
+    if (x > y) z = next(x, -1_int64)
+  end function ieee_next_after_r8
 
   elemental function ieee_rem_r8(x, y) result(r)     ! x - n y with the nearest n, an even one in the middle
     real(real64), intent(in) :: x, y
@@ -456,7 +565,7 @@ contains
     integer(int64), intent(in) :: mode
     real(real64) :: y, rest
     y = x
-    if (.not. abs(x) < 2.0_real64**52) return
+    if (.not. abs(x) < whole_limit) return
     y = aint(x)
     rest = abs(x - y)
     select case (mode)
@@ -497,12 +606,6 @@ contains
     real(real64) :: x
     x = a
   end function ieee_real_r8
-
-  elemental function ieee_real_i8(a) result(x)
-    integer(int64), intent(in) :: a
-    real(real64) :: x
-    x = real(a, real64)
-  end function ieee_real_i8
 
   ! ------ The larger and the smaller number. With num a value that is not a number is left out, with mag the size decides
 
@@ -624,135 +727,42 @@ contains
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_eq_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_eq_r8
 
   function ieee_signaling_ne_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_ne_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_ne_r8
 
   function ieee_signaling_lt_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_lt_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_lt_r8
 
   function ieee_signaling_le_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_le_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_le_r8
 
   function ieee_signaling_gt_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_gt_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_gt_r8
 
   function ieee_signaling_ge_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
     answer = ieee_quiet_ge_r8(x, y)
-    if (ieee_unordered_r8(x, y)) call ieee_set_flag_any(choice(invalid), .true.)
+    if (ieee_unordered_r8(x, y)) call signal_invalid()
   end function ieee_signaling_ge_r8
-
-  ! ------ Questions about the arithmetic. All answers are the same for both kinds
-
-  elemental function ieee_support_flag_any(flag, x) result(answer)
-    type(choice), intent(in) :: flag
-    real(real64), intent(in), optional :: x
-    logical :: answer
-    answer = flag%number > 0 .or. present(x)
-  end function ieee_support_flag_any
-
-  elemental function ieee_support_halting_any(flag) result(answer)
-    type(choice), intent(in) :: flag
-    logical :: answer
-    answer = flag%number > 0
-  end function ieee_support_halting_any
-
-  elemental function ieee_support_rounding_any(round_value, x) result(answer)
-    type(choice), intent(in) :: round_value
-    real(real64), intent(in), optional :: x
-    logical :: answer
-    answer = round_value%number <= 4
-    if (present(x)) answer = round_value%number <= 4
-  end function ieee_support_rounding_any
-
-  pure function ieee_support_datatype_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_datatype_any
-
-  pure function ieee_support_denormal_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_denormal_any
-
-  pure function ieee_support_divide_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_divide_any
-
-  pure function ieee_support_inf_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_inf_any
-
-  pure function ieee_support_io_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_io_any
-
-  pure function ieee_support_nan_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_nan_any
-
-  pure function ieee_support_sqrt_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_sqrt_any
-
-  pure function ieee_support_standard_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_standard_any
-
-  pure function ieee_support_subnormal_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_subnormal_any
-
-  pure function ieee_support_underflow_control_any(x) result(answer)
-    type(fortrt_box), intent(in), optional :: x
-    logical :: answer
-    answer = .true.
-    if (present(x)) answer = x%length <= 8
-  end function ieee_support_underflow_control_any
 
 end module fortrt_ieee

@@ -32,7 +32,7 @@ program test_edit
         expected = ' '
         write (expected, form) x
         got = ' '
-        call put_real(x, 8, edit, mode, got, n)
+        call put_real(x, edit, mode, got, n)
         call check(form)
         i = transfer(x, i)
         if (mod(round, 2) == 0) i = i/2_int64**int(63*r(5))
@@ -50,7 +50,7 @@ program test_edit
         expected = ' '
         write (expected, form) i
         got = ' '
-        call put_bits(i, 4, edit, got, n)
+        call put_bits(0_int64, i, 4, edit, got, n)
         call check(form)
         expected = ' '
         write (expected, *) x
