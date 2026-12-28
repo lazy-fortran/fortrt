@@ -34,12 +34,12 @@ module fortrt_units
     integer :: file = 0
     integer :: access = a_sequential
     logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false.
-    logical :: has_comma = .false., has_plus = .false., has_zeros = .false., has_pad = .true.
+    logical :: has_comma = .false., has_zeros = .false., has_pad = .true.
     character(len=1) :: delimiter = ' '
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
     logical :: is_turned = .false.                   !! the highest byte of a number without a format comes first
-    character(len=1) :: rounding = ' '
+    character(len=1) :: rounding = ' ', sign = ' '   !! sign: P, S, D as given, blank if not
     integer(int64) :: record_bytes = 0
     integer(int64) :: next_record = 1                !! of a direct file
     character(len=:), allocatable :: name
@@ -54,6 +54,8 @@ module fortrt_units
     integer :: length = 0, position = 0              !! position: characters before the next one
     logical :: is_open_line = .false.                !! the last statement did not advance
     logical :: is_behind_end = .false.
+    integer(int64) :: line_start = 0                 !! place of the line that was read last
+    logical :: has_line_end = .true.                 !! not so for the last one of some files
   end type unit_record
 
   integer, parameter :: unit_limit = 100
@@ -113,7 +115,7 @@ contains
     unit(u)%can_write = .true.
     unit(u)%is_scratch = .false.
     unit(u)%has_comma = .false.
-    unit(u)%has_plus = .false.
+    unit(u)%sign = ' '
     unit(u)%has_zeros = .false.
     unit(u)%has_pad = .true.
     unit(u)%delimiter = ' '
@@ -132,6 +134,8 @@ contains
     unit(u)%position = 0
     unit(u)%is_open_line = .false.
     unit(u)%is_behind_end = .false.
+    unit(u)%line_start = 0
+    unit(u)%has_line_end = .true.
   end subroutine clear_unit
 
   !> status: O old, N new, R replace, S scratch, U unknown. action: R, W, B both, blank: what is possible
@@ -145,6 +149,7 @@ contains
     flags = 0
     if (status == 'N') flags = make_new
     if (status == 'R' .or. status == 'U' .or. status == 'S') flags = make_missing
+    if (status == 'U' .and. action == 'R') flags = 0
     first = for_both
     if (action == 'R') first = for_reading
     if (action == 'W') first = for_writing
@@ -288,7 +293,7 @@ contains
     if (unit(u)%has_written) then
       if (unit(u)%is_open_line .and. unit(u)%access == a_sequential) call write_text(u, achar(10))
       call flush_unit(u)
-      if (unit(u)%access == a_sequential) then
+      if (unit(u)%access == a_sequential .or. (unit(u)%access == a_stream .and. unit(u)%is_formatted)) then
         call cut_file(unit(u)%file, place_of(u))
         unit(u)%used = unit(u)%at
       end if
@@ -330,10 +335,13 @@ contains
     call start_line(u)
     has_ended = .false.
     has_some = .false.
+    unit(u)%line_start = place_of(u)
+    unit(u)%has_line_end = .true.
     do
       call next_byte(u, byte)
       if (byte == 10) exit
       if (byte < 0) then
+        unit(u)%has_line_end = .false.
         has_ended = .not. has_some
         exit
       end if

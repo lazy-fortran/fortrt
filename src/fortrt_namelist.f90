@@ -229,18 +229,24 @@ contains
     character(len=*), intent(in) :: name
     character(len=:), allocatable :: name_behind
     character(len=1) :: letter
+    character(len=1) :: before
     logical :: is_found
     is_found = .false.
+    before = ' '
     do while (.not. is_found)
-      do while (next_letter() == ' ')
-        call step()
-      end do
       letter = next_letter()
-      if (letter == '&' .or. letter == '$') then
+      if (letter == achar(10) .or. letter == '!') then
+        call next_line()
+        letter = ' '
+      else if ((letter == '&' .or. letter == '$') .and. scan(before, ' /'//char(191)) > 0) then      ! or UTF-8 begins
         call step()
         is_found = large_text(word()) == name
+        if (.not. is_found) call skip_group()
+        letter = ' '
+      else
+        call step()
       end if
-      if (.not. is_found) call next_line()
+      before = letter
       if (state(now)%status /= 0) return
     end do
     do
@@ -262,6 +268,26 @@ contains
       if (state(now)%status /= 0) return
     end do
   end subroutine read_group
+
+  subroutine skip_group()                            ! another one, behind its name: until / or &
+    character(len=1) :: letter, quote
+    quote = ' '
+    do while (state(now)%status == 0)
+      letter = next_letter()
+      if (letter == achar(10) .or. (letter == '!' .and. quote == ' ')) then
+        call next_line()
+        cycle
+      end if
+      if (quote == ' ' .and. (letter == '&' .or. letter == '$')) return
+      call step()
+      if (quote == ' ' .and. letter == '/') return
+      if (letter == quote) then
+        quote = ' '
+      else if (quote == ' ' .and. (letter == '''' .or. letter == '"')) then
+        quote = letter
+      end if
+    end do
+  end subroutine skip_group
 
   function is_in_name(letter) result(answer)
     character(len=1), intent(in) :: letter
@@ -505,10 +531,11 @@ contains
     type(place_record) :: component
     integer(int64) :: index(rank_limit), at
     integer :: p, q
-    logical :: is_last
+    logical :: is_last, is_single
     if (any(place%extent(1:place%rank) == 0)) return
     p = place%part
     index = place%first
+    is_single = place%is_element .and. .not. has_value(p)        ! values go on behind an element only without components
     at = place%address + sum(index*place%stride)
     is_last = .false.
     do while (.not. is_last)
@@ -527,6 +554,7 @@ contains
         end do
       end if
       if (state(now)%status /= 0) return
+      if (is_single) return
       call advance(place%rank, place%extent, place%stride, index, at, is_last)
     end do
   end subroutine read_place
@@ -567,6 +595,7 @@ contains
       text = text//letter
       i = i + 1
     end do
+    if (scan(text, '(%') > 0) text = text(:scan(text, '(%') - 1)
     call find_part(1, 1, large_text(text), p)
     do while (letter == ' ' .or. (letter == achar(10) .and. p > 0))        ! infinity can be a value and a name
       if (letter == achar(10)) call join_next_line()
