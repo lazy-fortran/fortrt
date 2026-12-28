@@ -20,6 +20,7 @@ module fortrt_edit
     integer :: scale = 0
     logical :: has_plus = .false., has_comma = .false., has_zeros = .false.
     character(len=1) :: rounding = ' '               !! U D Z C as in RU, RD, RZ and RC, everything else is to the nearest
+    character(len=1) :: zero = ' '                   !! in front of the point: P always, S never, otherwise if there is room
   end type mode_record
 
   !> A real number of any kind. wide is set for kinds 10 and 16, narrow for the others
@@ -425,6 +426,7 @@ contains
     integer, intent(out) :: n
     character(len=long_limit) :: digits              ! those of x*10**scale without the point
     integer :: i, before, length
+    logical :: has_zero
     call find_fixed_digits(x, places + mode%scale, digits, length)
     if (length == 0) then
       n = max(width, 1)
@@ -432,6 +434,7 @@ contains
       return
     end if
     call put_sign(x, mode, text, n)
+    has_zero = mode%zero == 'P' .or. mode%zero /= 'S' .and. width > n + 1 + places
     before = length - places                         ! digits in front of the point
     i = 1
     do while (i < before)                            ! no zeros at the beginning
@@ -439,9 +442,9 @@ contains
       i = i + 1
     end do
     if (before <= 0) then
-      if (width > n + 1 + places) call append(text, n, '0')
+      if (has_zero) call append(text, n, '0')
     else if (before - i == 0 .and. digits(i:i) == '0') then
-      if (width > n + 1 + places .or. places == 0) call append(text, n, '0')
+      if (has_zero .or. places == 0) call append(text, n, '0')
     else
       do i = i, before
         call append(text, n, digits(i:i))
@@ -553,7 +556,7 @@ contains
     if (is_zero(x)) exponent = 0
     call put_sign(x, mode, text, n)
     sign = n
-    if (before <= 0) call append(text, n, '0')
+    if (before <= 0 .and. mode%zero /= 'S') call append(text, n, '0')
     do i = 1, before
       call append(text, n, digits(i:i))
     end do
@@ -576,7 +579,7 @@ contains
       call fill(text, n)
       return
     end if
-    if (before <= 0 .and. edit%width > 0 .and. n == edit%width + 1) then   ! without the zero in front of the point
+    if (before <= 0 .and. mode%zero == ' ' .and. edit%width > 0 .and. n == edit%width + 1) then   ! without the zero in front of the point
       do i = sign + 1, n - 1
         text(i:i) = text(i + 1:i + 1)
       end do
@@ -623,6 +626,13 @@ contains
     integer :: exponent, blanks, i
     if (edit%width <= 0 .and. edit%digits < 0) then  ! G0
       call put_list_real(x, 0, mode, text, n)
+      i = index(text(:n), '0')
+      if (mode%zero == 'S' .and. i > 0 .and. i < min(n, 3)) then
+        if (text(i + 1:i + 1) == '.' .or. text(i + 1:i + 1) == ',') then       ! 0.5, -0.5
+          text(i:n - 1) = text(i + 1:n)
+          n = n - 1
+        end if
+      end if
       return
     end if
     inner = edit

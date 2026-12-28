@@ -1254,7 +1254,11 @@ contains
       case ('L')
         if (here() == 'Z' .or. here() == 'P') then   ! LZ, LZP, LZS
           state(now)%at = state(now)%at + 1
-          if (here() == 'P' .or. here() == 'S') state(now)%at = state(now)%at + 1
+          state(now)%mode%zero = ' '
+          if (here() == 'P' .or. here() == 'S') then
+            state(now)%mode%zero = here()
+            state(now)%at = state(now)%at + 1
+          end if
         else
           call read_edit(letter, max(count, 1))
         end if
