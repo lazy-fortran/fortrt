@@ -1028,14 +1028,17 @@ contains
     state(now)%found_edit = .true.
   end subroutine read_edit
 
-  subroutine edit_item(base, bytes, address)
-    integer, intent(in) :: base
+  subroutine edit_item(given, bytes, address)
+    integer, intent(in) :: given
     integer(int64), intent(in) :: bytes, address
     type(edit_record) :: edit
     character(len=1) :: letter
+    integer :: base
     call find_edit(.true.)
     if (state(now)%status /= 0) return
     edit = state(now)%edit
+    base = given
+    if (edit%letter == 'A') base = b_character       ! old programs keep texts in numbers
     if (edit%letter == 'G') then
       select case (base)
       case (b_integer)
