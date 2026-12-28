@@ -262,6 +262,10 @@ contains
       exitstat = iand(ishft(int(state, int64), -8), 255_int64)
       if (iand(state, 127) /= 0) exitstat = 128 + iand(state, 127)
     end if
+    if (iand(state, 65407) == 127*256 .or. iand(state, 65407) == 126*256) then   ! the shell found no such command
+      if (present(cmdstat)) cmdstat = 3
+      if (present(cmdmsg)) cmdmsg = 'Invalid command line'
+    end if
   end subroutine execute_command_line_any
 
   function compiler_version_any() result(text)
