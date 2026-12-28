@@ -8,6 +8,7 @@ module fortrt_boxes
   implicit none
   private
   public :: fortrt_box, lower, extent, stride
+  public :: fortrt_copy_memory
   public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, reach, copy_elements, close_up, &
             narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, rank_or_star, &
                 fortrt_give_memory
