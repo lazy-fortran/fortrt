@@ -1,7 +1,7 @@
 !> Arrays, allocatable variables and pointers of which only the box is known: the
 !> descriptor of ISO_Fortran_binding.h.
 module fortrt_boxes
-  use, intrinsic :: iso_fortran_env, only: int32, int64
+  use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_temporaries, only: take
   use fortrt_stop, only: fail
@@ -9,13 +9,16 @@ module fortrt_boxes
   private
   public :: fortrt_box, lower, extent, stride
   public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, copy_elements, close_up, &
-            narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, &
+            narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, rank_or_star, &
                 fortrt_give_memory
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
     integer(int64) :: length                         !! bytes of an element
-    integer :: version, rank
+    integer :: version
+    integer(int8) :: rank
+    integer(int8) :: attribute                       !! for C: 0 pointer, 1 allocatable, 2 other
+    integer(int16) :: type                           !! for C
     integer(int64) :: dimension(3, 15)               !! exists only up to rank
   end type fortrt_box
   integer, parameter :: lower = 1, extent = 2, stride = 3
@@ -108,6 +111,42 @@ contains
       bytes = bytes*box%dimension(extent, k)
     end do
   end function has_no_gaps
+
+  !> The rank, or -1 for an array that ends with *
+  function rank_or_star(box) result(rank)
+    type(fortrt_box), intent(in) :: box
+    integer :: rank
+    rank = box%rank
+    if (rank == 0) return
+    if (box%dimension(extent, rank) == -1) rank = -1
+  end function rank_or_star
+
+  !> The address of the box that a procedure with bind(c) gets, 0 for a missing argument. The indices of an argument that is neither
+  !> allocatable nor a pointer begin with 0 there, so it gets another box. type 0: the box knows it already
+  function for_c(box, copy, type, attribute) result(address)
+    type(fortrt_box), intent(inout), target, optional :: box
+    type(fortrt_box), intent(inout), target :: copy
+    integer, intent(in) :: type, attribute
+    integer(int64) :: address
+    integer :: k
+    address = 0
+    if (.not. present(box)) return
+    if (type /= 0) box%type = int(type, int16)
+    box%attribute = int(attribute, int8)
+    address = transfer(c_loc(box), address)
+    if (attribute /= 2) return
+    copy%address = box%address
+    copy%length = box%length
+    copy%version = 1
+    copy%rank = box%rank
+    copy%attribute = box%attribute
+    copy%type = box%type
+    do k = 1, box%rank
+      copy%dimension(lower, k) = 0
+      copy%dimension(extent:, k) = box%dimension(extent:, k)
+    end do
+    address = transfer(c_loc(copy), address)
+  end function for_c
 
   !> All elements one behind the other, in memory of the present statement
   function gather(box) result(address)

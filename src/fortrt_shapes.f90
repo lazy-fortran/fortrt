@@ -141,7 +141,7 @@ contains
       sizes(k) = mask%dimension(extent, k)
     end do
     bytes = vector%length
-    call new_array(result, bytes, mask%rank, sizes)
+    call new_array(result, bytes, int(mask%rank), sizes)
     if (count_elements(result) == 0) return
     marks = gather(mask)
     row = gather(vector)
@@ -210,7 +210,7 @@ contains
       sizes(k) = array%dimension(extent, k)
     end do
     bytes = array%length
-    call new_array(result, bytes, array%rank, sizes)
+    call new_array(result, bytes, int(array%rank), sizes)
     if (count_elements(array) == 0) return
     call view_rows(view, array, d)
     from = gather(view)
