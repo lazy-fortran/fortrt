@@ -81,7 +81,8 @@ contains
     call compare('floor', real(floor_r16(x*7), r16), real(floor(x*7), r16), 0)
     call compare('spacing', spacing_r16(x), spacing(x), 0)
     call compare('nearest', nearest_r16(x, -1.0_r16), nearest(x, -1.0_r16), 0)
-    call compare('nearest with 64 bits', real(nearest_r10(real(x, r10), 1.0_r16), r16), real(nearest(real(x, r10), 1.0_r16), r16), 0)
+    call compare('nearest with 64 bits', real(nearest_r10(real(x, r10), 1.0_r16), r16), real(nearest(real(x, r10), 1.0_r16), &
+        r16), 0)
     call compare('scale', scale_r16(x, -16490_int64), scale(x, -16490), 0)
   end subroutine check_parts
 

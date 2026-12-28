@@ -4,8 +4,10 @@ module fortrt_namelist
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_boxes, only: fortrt_box, lower_bound => lower, extent, stride
   use fortrt_number, only: write_number
-  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_unsigned, is_kind_10, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
-                             is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line
+  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_unsigned, is_kind_10, b_kind_10, put, end_line, &
+               next_line, next_letter, step, skip_to_value, &
+                             is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, &
+                                 join_next_line
   implicit none
   private
   public :: add_part, transfer_group
@@ -192,7 +194,8 @@ contains
       in_line = in_line + 1
       state(now)%is_repeated = repeats > 1
       call write_list_item(parts(p)%base, parts(p)%bytes, before)
-      if (parts(p)%base /= b_character .and. parts(p)%base /= b_wide_text .or. state(now)%delimiter /= ' ' .or. in_line > 5) call put(separator)
+      if (parts(p)%base /= b_character .and. parts(p)%base /= b_wide_text .or. state(now)%delimiter /= ' ' .or. in_line > 5) &
+          call put(separator)
       repeats = 1
       if (in_line > 5) then
         in_line = 0

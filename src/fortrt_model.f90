@@ -5,7 +5,8 @@ module fortrt_model
   implicit none
   private
   public :: exponent_r8, fraction_r8, scale_r8, set_exponent_r8, spacing_r4, spacing_r8, rrspacing_r4, rrspacing_r8, nearest_r4, &
-            nearest_r8, mvbits_i8, isnan_r8, maskl_i8, maskr_i8, dshiftl_i8, dshiftr_i8, selected_real_kind_any, selected_int_kind_any, &
+            nearest_r8, mvbits_i8, isnan_r8, maskl_i8, maskr_i8, dshiftl_i8, dshiftr_i8, selected_real_kind_any, &
+                selected_int_kind_any, &
             selected_logical_kind_any, selected_char_kind_t, is_iostat_end_any, is_iostat_eor_any, c_associated_any
 
 contains

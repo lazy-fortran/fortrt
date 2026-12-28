@@ -1,6 +1,7 @@
 program test_mathematics
-    !! Every function against the one of the compiler for real128, for arguments of all sizes. A result is wrong if the exact value is
-    !! more than half a unit in the last place away, but for a few calls in many thousands. Bessel functions have a limit of their own.
+    !! Every function against the one of the compiler for real128, for arguments of all sizes. A result is wrong if the exact value
+    !! is more than half a unit in the last place away, but for a few calls in many thousands. Bessel functions have a limit of
+    !! their own.
     use, intrinsic :: iso_fortran_env, only: int64, real64, real128
     use fortrt_mathematics
     implicit none
@@ -51,7 +52,8 @@ program test_mathematics
         x = 340*r(1) - 170
         call check('gamma', gamma_r8(x), gamma(real(x, Q)))
     end do
-    print '(a, i0, a, i0, a, f0.4, 2a)', 'mathematics: ', above, ' of ', calls, ' calls not rounded correctly, worst error ', worst, &
+    print '(a, i0, a, i0, a, f0.4, 2a)', 'mathematics: ', above, ' of ', calls, ' calls not rounded correctly, worst error ', &
+        worst, &
         ' units in ', trim(name)
     if (above > calls/5000 .or. worst > 0.51_real64) error stop 'mathematics: not precise'
 
@@ -100,7 +102,8 @@ contains
         call expect('atan', atan_r8(infinite) >= 1.57_real64 .and. atan2_r8(-1.0_real64, -infinite) < -3.14_real64)
         call expect('atan2 of zeros', atan2_r8(zero, -1.0_real64) > 3.14_real64 .and. abs(atan2_r8(zero, zero)) <= 0)
         call expect('tanh', tanh_r8(infinite) >= 1 .and. tanh_r8(-infinite) <= -1)
-        call expect('sinh', sinh_r8(-infinite) < -huge(x) .and. cosh_r8(710.4_real64) < huge(x) .and. sinh_r8(711.0_real64) > huge(x))
+        call expect('sinh', sinh_r8(-infinite) < -huge(x) .and. cosh_r8(710.4_real64) < huge(x) .and. sinh_r8(711.0_real64) > &
+            huge(x))
         call expect('cosh', abs(cosh_r8(705.0_real64)/real(cosh(705.0_Q), real64) - 1) < 1.0e-15_real64)
         call expect('gamma', gamma_r8(172.0_real64) > huge(x) .and. abs(gamma_r8(5.0_real64) - 24) <= 0)
         call expect('not a number', is_none(gamma_r8(-3.0_real64)) .and. is_none(asin_r8(1.5_real64)) .and. &
