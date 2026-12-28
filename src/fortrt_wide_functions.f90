@@ -8,7 +8,7 @@ module fortrt_wide_functions
   integer, parameter :: r16 = 16, r10 = 10
   public :: exp_r16, log_r16, log10_r16, sin_r16, cos_r16, tan_r16, cotan_r16, asin_r16, acos_r16, atan_r16, atan2_r16, &
             sinh_r16, cosh_r16, tanh_r16, asinh_r16, acosh_r16, atanh_r16, hypot_r16, power_r16_i8, power_r16_r16, &
-            gamma_r16, log_gamma_r16, erf_r16, erfc_r16, power_i16_i8, &
+            gamma_r16, log_gamma_r16, erf_r16, erfc_r16, power_i16_i8, power_u16_u16, power_u8_u16, &
             mod_r16, modulo_r16, modulo_i16, dim_r16, dim_i16, aint_r16, anint_r16, nint_r16, floor_r16, ceiling_r16, &
             exponent_r16, fraction_r16, scale_r16, set_exponent_r16, spacing_r16, spacing_r10, rrspacing_r16, rrspacing_r10, &
             nearest_r16, nearest_r10, isnan_r16, random_number_r16, random_number_r10
@@ -428,6 +428,29 @@ contains
       if (rest /= 0) square = square*square
     end do
   end function power_i16_i8
+
+  !> Integers without sign as the same bits
+  pure elemental function power_u16_u16(x, n) result(y)
+    integer(16), intent(in) :: x, n
+    integer(16) :: y, square, rest
+    y = 1
+    square = x
+    rest = n
+    do while (rest /= 0)
+      if (iand(rest, 1_16) == 1) y = y*square
+      rest = shiftr(rest, 1)
+      if (rest /= 0) square = square*square
+    end do
+  end function power_u16_u16
+
+  pure elemental function power_u8_u16(x, n) result(y)
+    integer(int64), intent(in) :: x
+    integer(16), intent(in) :: n
+    integer(int64) :: y
+    integer(16) :: wide
+    wide = power_u16_u16(int(x, 16), n)
+    y = transfer(wide, y)                            ! the first bytes are the last bits
+  end function power_u8_u16
 
   pure elemental function power_r16_r16(x, y) result(z)
     real(r16), intent(in) :: x, y

@@ -4,7 +4,7 @@ module fortrt_intrinsics
   use, intrinsic :: iso_fortran_env, only: int64, real64
   implicit none
   private
-  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, &
+  public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, power_u8_u8, &
             aint_r8, anint_r8, nint_r8, dim_i8, dim_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
             adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
 
@@ -49,6 +49,20 @@ contains
       rest = ishft(rest, -1)
     end do
   end function power_i8_i8
+
+  !> Integers without sign as the same bits
+  pure function power_u8_u8(i, n) result(power)
+    integer(int64), intent(in) :: i, n
+    integer(int64) :: power, square, rest
+    power = 1
+    square = i
+    rest = n
+    do while (rest /= 0)
+      if (btest(rest, 0)) power = power*square
+      square = square*square
+      rest = ishft(rest, -1)
+    end do
+  end function power_u8_u8
 
   pure function trailz_i8(i) result(count)
     integer(int64), intent(in) :: i

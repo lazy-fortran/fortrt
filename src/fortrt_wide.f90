@@ -4,12 +4,12 @@ module fortrt_wide
   use, intrinsic :: iso_fortran_env, only: int64, real64
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, pack_short, add_numbers, &
                                  multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
-                                 integer_of_number
+                                 integer_of_number, c_finite, c_zero
   implicit none
   private
   public :: operate, compare, change_sign, root, from_real, to_real, from_integer, to_integer, change_kind, &
             operate_long, negate_long, shift_long, compare_long, long_from_real, long_to_real, long_from_wide, &
-            long_to_wide, long_from_integer
+            long_to_wide, long_from_integer, is_integer_out, is_real_out
 
   integer, parameter :: o_add = 16, o_subtract = 17, o_multiply = 18, o_divide = 19, o_remainder = 20
   integer, parameter :: o_and = 21, o_or = 22, o_xor = 23, o_shift_left = 24, o_shift_right = 25
@@ -195,12 +195,22 @@ contains
     integer(int64), intent(in) :: a(2), b(2)
     integer(int64), intent(out) :: quotient(2), rest(2)
     integer(int64) :: x(2), y(2)
-    integer :: i
-    logical :: is_out
     x = a
     y = b
     if (a(2) < 0) x = negated(a)
     if (b(2) < 0) y = negated(b)
+    call divide_bits(x, y, quotient, rest)
+    if (a(2) < 0 .neqv. b(2) < 0) quotient = negated(quotient)
+    if (a(2) < 0) rest = negated(rest)
+  end subroutine long_divide
+
+  pure subroutine divide_bits(a, y, quotient, rest)  ! without sign
+    integer(int64), intent(in) :: a(2), y(2)
+    integer(int64), intent(out) :: quotient(2), rest(2)
+    integer(int64) :: x(2)
+    integer :: i
+    logical :: is_out
+    x = a
     rest = 0
     do i = 1, 128
       is_out = rest(2) < 0
@@ -214,9 +224,7 @@ contains
       end if
     end do
     quotient = x
-    if (a(2) < 0 .neqv. b(2) < 0) quotient = negated(x)
-    if (a(2) < 0) rest = negated(rest)
-  end subroutine long_divide
+  end subroutine divide_bits
 
   subroutine operate_long(operation, c, b, a)
     integer, intent(in) :: operation
@@ -225,7 +233,7 @@ contains
     integer(int64) :: x(2), y(2), quotient(2), rest(2)
     x = a
     y = b
-    select case (operation)
+    select case (abs(operation))
     case (o_add)
       c = long_sum(x, y)
     case (o_subtract)
@@ -234,9 +242,10 @@ contains
       c = long_product(x, y)
     case (o_divide, o_remainder)
       if (all(y == 0)) x(1) = x(1)/y(1)              ! stops as for other integers
-      call long_divide(x, y, quotient, rest)
+      if (operation > 0) call long_divide(x, y, quotient, rest)
+      if (operation < 0) call divide_bits(x, y, quotient, rest)          ! without sign
       c = quotient
-      if (operation == o_remainder) c = rest
+      if (abs(operation) == o_remainder) c = rest
     case (o_and)
       c = iand(x, y)
     case (o_or)
@@ -280,7 +289,8 @@ contains
     order = 0
     if (a(2) < b(2) .or. (a(2) == b(2) .and. is_below(a(1), b(1)))) order = -1
     if (a(2) > b(2) .or. (a(2) == b(2) .and. is_below(b(1), a(1)))) order = 1
-    answer = holds(operation, order)
+    if (operation < 0 .and. (a(2) < 0 .neqv. b(2) < 0)) order = -order   ! numbers without sign
+    answer = holds(abs(operation), order)
   end function compare_long
 
   subroutine long_from_integer(c, a)
@@ -302,17 +312,131 @@ contains
     integer(int64), intent(in) :: a(2)
     integer(int64), intent(inout) :: bits
     type(wide_number) :: x
-    call number_of_integer(a(2), a(1), x)
-    call pack_short(to, x, bits)
+    call read_long_number(to < 0, a(2), a(1), x)
+    call pack_short(abs(to), x, bits)
   end subroutine long_to_real
+
+  !> Whether an integer does not fit into a type: base 1 integer, 2 real. A negative kind has no sign
+  function is_integer_out(a, from, base, to, round) result(answer)
+    integer(int64), intent(in) :: a(2)
+    integer, intent(in) :: from, base, to, round
+    integer :: answer
+    type(wide_number) :: x
+    logical :: is_negative, is_out
+    is_negative = from > 0 .and. a(2) < 0
+    is_out = round < 0                               ! never: an integer has nothing to round
+    if (base == 1) then
+      if (is_negative) then
+        is_out = to < 0
+        if (to > 0 .and. to < 8) is_out = a(2) /= -1 .or. a(1) < -ishft(1_int64, 8*to - 1)
+        if (to == 8) is_out = a(2) /= -1 .or. a(1) >= 0
+      else if (to < 0) then
+        if (to > -16) is_out = a(2) /= 0
+        if (to > -8 .and. .not. is_out) is_out = ishft(a(1), 8*to) /= 0
+      else
+        if (to < 16) is_out = a(2) /= 0 .or. a(1) < 0
+        if (to < 8 .and. .not. is_out) is_out = ishft(a(1), 1 - 8*to) /= 0
+        if (to == 16) is_out = a(2) < 0
+      end if
+    else
+      call read_long_number(from < 0, a(2), a(1), x)
+      is_out = is_above_largest(x, to)
+    end if
+    answer = 0
+    if (is_out) answer = 1
+  end function is_integer_out
+
+  !> The same for a real number of kind 16, which is cut or rounded to an integer
+  function is_real_out(a, base, to, round) result(answer)
+    integer(int64), intent(in) :: a(2)
+    integer, intent(in) :: base, to, round
+    integer :: answer
+    type(wide_number) :: x, half, sum
+    integer :: bits
+    logical :: is_out
+    call unpack_wide(16, a(1), a(2), x)
+    if (base /= 1) then
+      is_out = is_above_largest(x, to)
+    else if (x%class /= c_finite) then
+      is_out = x%class /= c_zero
+    else
+      if (round /= 0) then
+        half = x
+        half%exponent = -1
+        half%high = ishft(1_int64, 63)
+        half%low = 0
+        call add_numbers(x, half, sum)
+        x = sum
+      end if
+      bits = 8*abs(to)
+      if (x%exponent < 0) then
+        is_out = .false.
+      else if (to < 0) then
+        is_out = x%is_negative .or. x%exponent >= bits
+      else
+        is_out = x%exponent >= bits - 1
+        if (x%is_negative .and. x%exponent == bits - 1) then       ! cut to the smallest number?
+          bits = min(bits, 64)
+          is_out = iand(ishft(x%high, bits - 64), low_bits(bits - 1)) /= 0 .or. to == 16 .and. x%low /= 0
+        end if
+      end if
+    end if
+    answer = 0
+    if (is_out) answer = 1
+  end function is_real_out
+
+  function is_above_largest(x, kind) result(answer)  ! of a real kind
+    type(wide_number), intent(in) :: x
+    integer, intent(in) :: kind
+    logical :: answer
+    integer :: exponent, digits
+    exponent = 16383
+    if (kind == 4) exponent = 127
+    if (kind == 8) exponent = 1023
+    digits = 113
+    if (kind == 4) digits = 24
+    if (kind == 8) digits = 53
+    if (kind == 10) digits = 64
+    answer = .false.
+    if (x%class /= c_finite) return
+    answer = x%exponent > exponent
+    if (x%exponent /= exponent) return               ! above the largest one if a bit behind its last digit is there
+    if (digits <= 64) then
+      if (ior(x%high, low_bits(64 - digits)) == -1) answer = iand(x%high, low_bits(64 - digits)) /= 0 .or. x%low /= 0
+    end if
+  end function is_above_largest
+
+  function low_bits(count) result(bits)
+    integer, intent(in) :: count
+    integer(int64) :: bits
+    bits = 0
+    if (count > 0) bits = ishft(1_int64, count) - 1
+  end function low_bits
+
+  subroutine read_long_number(is_unsigned, high, low, x)
+    logical, intent(in) :: is_unsigned
+    integer(int64), intent(in) :: high, low
+    type(wide_number), intent(out) :: x
+    if (is_unsigned .and. high < 0) then             ! half of it, whose last bit stands for all that are lost
+      call number_of_integer(ishft(high, -1), ior(ior(ishft(low, -1), ishft(high, 63)), iand(low, 1_int64)), x)
+      x%exponent = x%exponent + 1
+    else
+      call number_of_integer(high, low, x)
+    end if
+  end subroutine read_long_number
 
   subroutine long_from_wide(kind, c, a)
     integer, intent(in) :: kind
     integer(int64), intent(in) :: a(2)
     integer(int64), intent(inout) :: c(2)
     type(wide_number) :: x
-    call unpack_wide(kind, a(1), a(2), x)
-    call integer_of_number(x, c(2), c(1))
+    call unpack_wide(abs(kind), a(1), a(2), x)
+    if (kind < 0 .and. x%class == c_finite .and. x%exponent == 127 .and. .not. x%is_negative) then  ! no sign: one bit more
+      c(1) = x%low
+      c(2) = x%high
+    else
+      call integer_of_number(x, c(2), c(1))
+    end if
   end subroutine long_from_wide
 
   subroutine long_to_wide(kind, c, a)
@@ -320,7 +444,7 @@ contains
     integer(int64), intent(in) :: a(2)
     integer(int64), intent(inout) :: c(2)
     type(wide_number) :: x
-    call number_of_integer(a(2), a(1), x)
-    call pack_wide(kind, x, c(1), c(2))
+    call read_long_number(kind < 0, a(2), a(1), x)
+    call pack_wide(abs(kind), x, c(1), c(2))
   end subroutine long_to_wide
 end module fortrt_wide
