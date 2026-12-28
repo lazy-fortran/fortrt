@@ -536,6 +536,7 @@ contains
       state(now)%values = state(around)%values
       state(now)%has_comma = state(around)%has_comma
       state(now)%is_done = state(around)%is_done
+      state(now)%advances = .false.                  ! F2023 12.6.4.8.3
     end if
     if (state(now)%has_format .neqv. state(around)%has_format) call set_error(5004, 'the unit has another form')
     if (state(now)%has_format .and. .not. state(now)%is_list) call open_format()
@@ -621,6 +622,8 @@ contains
     access = unit(u)%access
     if (is_reading .and. .not. unit(u)%can_read) call set_error(5007, 'Cannot read from file opened for WRITE')
     if (.not. is_reading .and. .not. unit(u)%can_write) call set_error(5007, 'Cannot write to file opened for READ')
+    if (unit(u)%has_open_form) unit(u)%is_formatted = state(now)%has_format
+    unit(u)%has_open_form = .false.
     if (unit(u)%is_formatted .neqv. state(now)%has_format) then
       if (state(now)%is_group) call set_error(5001, 'Namelist formatting for unit connected with FORM=''UNFORMATTED''')
       if (state(now)%has_format) call set_error(5001, 'Format present for UNFORMATTED data transfer')
@@ -2463,6 +2466,7 @@ contains
       state(now)%has_format = .true.
       call open_usual(state(now)%number, u)
       if (state(now)%status /= 0) return
+      unit(u)%has_open_form = .true.
     end if
     state(now)%u = u
     if (unit(u)%file < 0) return

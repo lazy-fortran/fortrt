@@ -460,6 +460,13 @@ contains
         z = power_r16_i8(x, int(y, int64))
         return
       end if
+      if (x > 0) then                                ! exp loses digits with the size of its argument
+        z = power_r16_i8(x, int(y, int64))
+        if (z >= tiny(z) .and. z <= huge(z)) then
+          z = z*exp_r16((y - int(y, int64))*log_r16(x))
+          return
+        end if
+      end if
     end if
     if (.not. abs(x) > 0 .and. y > 0) then
       z = 0

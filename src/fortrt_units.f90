@@ -33,7 +33,7 @@ module fortrt_units
     integer :: number = 0
     integer :: file = 0
     integer :: access = a_sequential
-    logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false.
+    logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false., has_open_form = .false.
     logical :: has_comma = .false., has_zeros = .false., has_pad = .true.
     character(len=1) :: delimiter = ' '
     logical :: has_delimiter = .false.

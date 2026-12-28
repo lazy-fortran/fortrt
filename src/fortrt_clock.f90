@@ -2,7 +2,7 @@
 module fortrt_clock
   use, intrinsic :: iso_fortran_env, only: int8, int16, int64, real64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, stride, extent, copy_bytes
+  use fortrt_boxes, only: fortrt_box, stride, reach, copy_bytes
   use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
   implicit none
   private
@@ -122,7 +122,7 @@ contains
     integer(int64), intent(in) :: numbers(:)
     integer(int64), target :: number
     integer :: i
-    do i = 1, int(min(box%dimension(extent, 1), size(numbers, kind=int64)))
+    do i = 1, int(min(reach(box), size(numbers, kind=int64)))
       number = numbers(i)
       call copy_bytes(box%address + (i - 1)*box%dimension(stride, 1), transfer(c_loc(number), 0_int64), &
                       min(box%length, 8_int64))
