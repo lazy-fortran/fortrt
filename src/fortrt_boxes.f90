@@ -1,15 +1,15 @@
 !> Arrays, allocatable variables and pointers of which only the box is known: the
 !> descriptor of ISO_Fortran_binding.h.
 module fortrt_boxes
-  use, intrinsic :: iso_fortran_env, only: int64
+  use, intrinsic :: iso_fortran_env, only: int32, int64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_temporaries, only: take
   use fortrt_stop, only: fail
   implicit none
   private
   public :: fortrt_box, lower, extent, stride
-  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, new_array, address_of, copy_bytes, &
-            is_contiguous_any, bound, bounds, fortrt_take_memory, fortrt_give_memory
+  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, copy_elements, close_up, &
+            narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, fortrt_give_memory
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
@@ -117,6 +117,55 @@ contains
     address = take(count_elements(box)*box%length)
     call copy_elements(box, address, .true.)
   end function gather
+
+  !> Another box for the elements that gather gave
+  subroutine close_up(box, to, address, has_table)
+    type(fortrt_box), intent(in) :: box
+    type(fortrt_box), intent(inout) :: to
+    integer(int64), value :: address
+    integer(int32), value :: has_table
+    integer(int64) :: bytes
+    integer :: k
+    call narrow(box, to, box%length)
+    if (address /= box%address) then
+      to%address = address
+      bytes = box%length
+      do k = 1, box%rank
+        to%dimension(stride, k) = bytes
+        bytes = bytes*box%dimension(extent, k)
+      end do
+    end if
+    if (has_table /= 0) to%dimension(1, box%rank + 1) = box%dimension(1, box%rank + 1)
+  end subroutine close_up
+
+  !> The same array, but only the first bytes of each element: those of a parent type
+  subroutine narrow(box, to, bytes)
+    type(fortrt_box), intent(in) :: box
+    type(fortrt_box), intent(inout) :: to
+    integer(int64), value :: bytes
+    integer :: k
+    to%address = box%address
+    to%length = bytes
+    to%version = box%version
+    to%rank = box%rank
+    do k = 1, box%rank
+      to%dimension(:, k) = box%dimension(:, k)
+    end do
+  end subroutine narrow
+
+  !> The address of an element, whose number begins with 0
+  function element_of(box, number) result(address)
+    type(fortrt_box), intent(in) :: box
+    integer(int64), value :: number
+    integer(int64) :: address, rest
+    integer :: k
+    address = box%address
+    rest = number
+    do k = 1, box%rank
+      address = address + mod(rest, box%dimension(extent, k))*box%dimension(stride, k)
+      rest = rest/box%dimension(extent, k)
+    end do
+  end function element_of
 
   !> Back from the memory that gather gave
   subroutine scatter(box, address)

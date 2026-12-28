@@ -3,7 +3,7 @@
 module fortrt_transfer
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, extent, stride, count_elements, address_of
+  use fortrt_boxes, only: fortrt_box, lower, extent, stride, count_elements, copy_elements, address_of
   use fortrt_edit, only: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_bits, put_real, put_list_real, &
                          long_limit
   use fortrt_number, only: read_number, write_number
@@ -15,7 +15,7 @@ module fortrt_transfer
                           a_direct, a_stream
   implicit none
   private
-  public :: begin, set_number, set_text, set_internal, start, item, items, get_number, get_text, finish, finish_program
+  public :: begin, set_number, set_text, set_internal, set_format, wants_defined, open_defined, close_defined, start,  item, items, get_number, get_text, finish, finish_program
   public :: state, now, o_write, b_character, b_kind_10, put, end_line, next_line, next_letter, letter_behind, step, skip_to_value, is_comma, &
             integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line                  ! for fortrt_namelist
 
@@ -60,6 +60,9 @@ module fortrt_transfer
     integer(int64) :: size = 0                       ! characters read, bytes of iolength
     integer :: number = 0
     logical :: has_number = .false.
+    ! A value that a procedure of the program reads or writes with statements for this unit
+    integer :: child_number = 0
+    logical :: has_child = .false., is_child = .false.
     ! An internal unit
     integer(int64) :: address = 0, element_bytes = 0, step = 0, elements = 0, element = 0
     ! The format
@@ -84,12 +87,17 @@ module fortrt_transfer
     logical :: exists = .false.
   end type transfer_record
 
-  integer, parameter :: transfer_limit = 8
+  integer, parameter :: transfer_limit = 40
   type(transfer_record) :: state(transfer_limit)
   integer :: now = 0                                 ! the present statement
   integer :: last_new = -9                           ! number that newunit= gave
   integer :: scratch_files = 0
   character(len=5400) :: field
+  integer, parameter :: values_limit = 100
+  character(len=300), target :: defined_kind(transfer_limit)       ! iotype of the value that a procedure transfers
+  integer(int32), target :: defined_value(values_limit, transfer_limit)
+  integer :: defined_length, defined_values
+  character(len=*), parameter :: no_procedure = 'Missing DTIO procedure or intrinsic type passed'
 
 contains
 
@@ -226,12 +234,184 @@ contains
     state(now)%element = 0
   end subroutine set_internal
 
+  subroutine set_format(box)                         ! the elements of an array behind each other
+    type(fortrt_box), intent(in) :: box
+    character(len=:), allocatable, target :: text
+    integer(int64) :: count
+    count = count_elements(box)
+    allocate (character(len=count*box%length) :: text)
+    call copy_elements(box, address_of(text), .true.)
+    state(now)%format = text
+    state(now)%has_format = .true.
+  end subroutine set_format
+
+  ! ------ Values that a procedure of the program reads or writes: dt in a format, or the type has such a procedure
+
+  function wants_defined() result(answer)            ! the next descriptor is dt
+    logical :: answer
+    answer = .true.
+    if (state(now)%status /= 0) return
+    call find_edit(.true.)
+    answer = state(now)%edit%letter == 'Y'
+    state(now)%repeats = state(now)%repeats + 1
+  end function wants_defined
+
+  !> Gives the arguments unit, iotype (address and length) and v_list for the procedure. 0: do not call it
+  function open_defined(unit_number, kind, values, message) result(answer)
+    integer(int32), intent(out) :: unit_number
+    integer(int64), intent(out) :: kind(2)
+    type(fortrt_box), intent(inout) :: values
+    character(len=256), intent(out) :: message
+    integer :: answer
+    message = ' '
+    defined_kind(now) = 'LISTDIRECTED'
+    defined_length = 12
+    defined_values = 0
+    if (state(now)%is_group) then
+      defined_kind(now) = 'NAMELIST'
+      defined_length = 8
+    else if (state(now)%has_format .and. .not. state(now)%is_list .and. state(now)%status == 0) then
+      call find_edit(.true.)
+      if (state(now)%edit%letter /= 'Y') call set_error(5006, no_procedure)
+      call find_defined_kind()
+    else if (state(now)%is_list .and. state(now)%operation == o_read) then
+      call skip_to_value()
+    else if (state(now)%is_list) then
+      call put(' ')
+      state(now)%is_behind_text = .false.
+    end if
+    kind(1) = address_of(defined_kind(now))
+    kind(2) = defined_length
+    values%address = transfer(c_loc(defined_value(1, now)), 0_int64)
+    values%length = 4
+    values%version = 0
+    values%rank = 1
+    values%dimension(lower, 1) = 1
+    values%dimension(extent, 1) = defined_values
+    values%dimension(stride, 1) = 4
+    state(now)%child_number = state(now)%number
+    if (state(now)%is_internal) state(now)%child_number = -1000 - now
+    unit_number = int(state(now)%child_number, int32)
+    answer = 0
+    if (state(now)%status == 0) answer = 1
+    state(now)%has_child = answer == 1
+  end function open_defined
+
+  !> dt'text'(1, 2) at the start of the present descriptor
+  subroutine find_defined_kind()
+    integer :: i, n
+    character(len=1) :: quote, letter
+    i = state(now)%edit%digits
+    n = 2
+    defined_kind(now) = 'DT'
+    quote = ' '
+    if (i <= len(state(now)%format)) quote = state(now)%format(i:i)
+    if (quote == '''' .or. quote == '"') then
+      i = i + 1
+      do while (i <= len(state(now)%format))
+        if (state(now)%format(i:i) == quote) then
+          i = i + 1
+          if (i > len(state(now)%format)) exit
+          if (state(now)%format(i:i) /= quote) exit
+        end if
+        if (n < len(defined_kind(now))) n = n + 1
+        defined_kind(now)(n:n) = state(now)%format(i:i)
+        i = i + 1
+      end do
+    end if
+    defined_length = n
+    do while (i < len(state(now)%format))
+      if (state(now)%format(i:i) /= ' ') exit
+      i = i + 1
+    end do
+    if (i > len(state(now)%format)) return
+    if (state(now)%format(i:i) /= '(') return
+    call read_values(i + 1)
+  end subroutine find_defined_kind
+
+  subroutine read_values(first)                      ! 1, -2)
+    integer, intent(in) :: first
+    integer :: i, sign, value
+    character(len=1) :: letter
+    logical :: has_digit
+    sign = 1
+    value = 0
+    has_digit = .false.
+    do i = first, len(state(now)%format)
+      letter = state(now)%format(i:i)
+      if (letter == '-') sign = -1
+      if (letter >= '0' .and. letter <= '9') then
+        value = 10*value + iachar(letter) - iachar('0')
+        has_digit = .true.
+      end if
+      if (letter /= ',' .and. letter /= ')') cycle
+      if (has_digit .and. defined_values < values_limit) then
+        defined_values = defined_values + 1
+        defined_value(defined_values, now) = sign*value
+      end if
+      sign = 1
+      value = 0
+      has_digit = .false.
+      if (letter == ')') return
+    end do
+  end subroutine read_values
+
+  subroutine close_defined(status, message)
+    integer, value :: status
+    character(len=256), intent(in) :: message
+    state(now)%has_child = .false.
+    if (status /= 0) call set_error(status, trim(message))
+    if (status == 0 .and. message /= ' ') state(now)%message = trim(message)
+  end subroutine close_defined
+
+  subroutine start_child()                           ! goes on in the record of the statement around the procedure
+    integer :: around
+    around = now - 1
+    state(now)%is_child = .true.
+    state(now)%u = state(around)%u
+    state(now)%is_internal = state(around)%is_internal
+    state(now)%address = state(around)%address
+    state(now)%element_bytes = state(around)%element_bytes
+    state(now)%step = state(around)%step
+    state(now)%elements = state(around)%elements
+    state(now)%element = state(around)%element
+    state(now)%has_pad = state(around)%has_pad
+    if (.not. state(now)%has_delimiter) then
+      state(now)%delimiter = state(around)%delimiter
+      state(now)%has_delimiter = state(around)%has_delimiter
+    end if
+    if (state(now)%operation == o_read) then
+      state(now)%values = state(around)%values
+      state(now)%has_comma = state(around)%has_comma
+      state(now)%is_done = state(around)%is_done
+    end if
+    if (state(now)%has_format .neqv. state(around)%has_format) call set_error(5004, 'the unit has another form')
+    if (state(now)%has_format .and. .not. state(now)%is_list) call open_format()
+  end subroutine start_child
+
+  subroutine finish_child()
+    integer :: around
+    around = now - 1
+    state(around)%element = state(now)%element
+    if (state(now)%operation /= o_read) return
+    state(around)%size = state(around)%size + state(now)%size
+    state(around)%values = state(now)%values
+    state(around)%has_comma = state(now)%has_comma
+    state(around)%is_done = state(now)%is_done
+  end subroutine finish_child
+
   subroutine start()                                 ! of a transfer, behind its specifiers
     integer :: u
     logical :: is_reading
     state(now)%is_started = .true.
     if (state(now)%operation == o_length) return
     is_reading = state(now)%operation == o_read
+    if (now > 1 .and. state(now)%has_number) then
+      if (state(now - 1)%has_child .and. state(now - 1)%child_number == state(now)%number) then
+        call start_child()
+        return
+      end if
+    end if
     if (state(now)%is_internal) then
       call new_unit(u)
       if (u == 0) call fail('too many units')
@@ -308,7 +488,7 @@ contains
     else if (unit(u)%access == a_sequential) then
       if (unit(u)%is_behind_end) call set_error(5001, 'read behind the end of the file')
       call read_block(u, has_ended)
-      if (has_ended) call set_error(-1, 'end of the file')
+      if (has_ended) call set_error(-1, 'End of file')
     else
       call start_line(u)
       if (unit(u)%access == a_direct) call read_exactly(u, unit(u)%record_bytes, has_ended)
@@ -325,7 +505,7 @@ contains
     if (state(now)%is_internal) then
       call start_line(u)
       if (state(now)%element >= state(now)%elements) then
-        call set_error(-1, 'end of the file')
+        call set_error(-1, 'End of file')
         return
       end if
       from = state(now)%address + state(now)%element*state(now)%step
@@ -348,7 +528,7 @@ contains
     end if
     call read_line(u, has_ended)
     if (has_ended) then
-      call set_error(-1, 'end of the file')
+      call set_error(-1, 'End of file')
       unit(u)%is_behind_end = unit(u)%file /= f_input
     end if
   end subroutine next_line
@@ -364,11 +544,11 @@ contains
     end if
     if (state(now)%is_internal) then
       if (state(now)%element >= state(now)%elements) then
-        call set_error(-1, 'end of the file')
+        call set_error(-1, 'End of file')
         return
       end if
       if (unit(u)%length > state(now)%element_bytes) then
-        call set_error(-2, 'end of the record')
+        call set_error(-2, 'End of record')
         unit(u)%length = int(state(now)%element_bytes)
       end if
       call fill_line(int(state(now)%element_bytes))
@@ -509,7 +689,7 @@ contains
     if (unit(u)%access == a_stream) then
       call start_line(u)
       call read_exactly(u, bytes, has_ended)
-      if (has_ended) call set_error(-1, 'end of the file')
+      if (has_ended) call set_error(-1, 'End of file')
     end if
     if (state(now)%status /= 0) return
     if (unit(u)%position + bytes > unit(u)%length) then
@@ -738,6 +918,8 @@ contains
         if (here() == 'C' .or. here() == 'P') then
           state(now)%mode%has_comma = here() == 'C'
           state(now)%at = state(now)%at + 1
+        else if (here() == 'T') then                 ! dt'text'(1, 2)
+          call skip_defined(max(count, 1))
         else
           call read_edit(letter, max(count, 1))
         end if
@@ -800,6 +982,33 @@ contains
     state(now)%at = i
   end subroutine put_quoted
 
+  subroutine skip_defined(count)                     ! digits of the descriptor Y: where its text begins
+    integer, intent(in) :: count
+    character(len=1) :: letter, quote
+    state(now)%at = state(now)%at + 1
+    call skip_blanks()
+    state(now)%edit = edit_record('Y', -1, state(now)%at, -1)
+    state(now)%repeats = count
+    state(now)%found_edit = .true.
+    quote = here()
+    if (quote == '''' .or. quote == '"') then
+      do                                             ! a doubled quote begins the next part
+        state(now)%at = state(now)%at + 1
+        letter = here()
+        if (letter == achar(0)) return
+        if (letter /= quote) cycle
+        state(now)%at = state(now)%at + 1
+        if (here() /= quote) exit
+      end do
+      call skip_blanks()
+    end if
+    if (here() /= '(') return
+    do while (here() /= ')' .and. here() /= achar(0))
+      state(now)%at = state(now)%at + 1
+    end do
+    state(now)%at = state(now)%at + 1
+  end subroutine skip_defined
+
   subroutine read_edit(letter, count)                ! width, digits and exponent
     character(len=1), intent(in) :: letter
     integer, intent(in) :: count
@@ -842,6 +1051,10 @@ contains
       end select
     end if
     letter = edit%letter
+    if (letter == 'Y') then
+      call set_error(5006, no_procedure)
+      return
+    end if
     if (letter == 'A' .and. base /= b_character .or. letter == 'L' .and. base /= b_logical .or. &
         letter == 'I' .and. base /= b_integer .or. index('FEDNSXG', letter) > 0 .and. base /= b_real) then
       call set_error(5011, 'the descriptor '//letter//' does not fit to the type of the value')
@@ -907,8 +1120,8 @@ contains
     n = min(max(width, 0), len(field))
     p = unit(u)%position
     if (p + n > unit(u)%length) then
-      if (.not. state(now)%advances) call set_error(-2, 'end of the record')
-      if (.not. state(now)%has_pad) call set_error(-2, 'end of the record')
+      if (.not. state(now)%advances) call set_error(-2, 'End of record')
+      if (.not. state(now)%has_pad) call set_error(-2, 'End of record')
     end if
     state(now)%size = state(now)%size + min(n, max(unit(u)%length - p, 0))
     do i = 1, n
@@ -931,7 +1144,7 @@ contains
       width = edit%width
       if (width < 0) width = int(bytes)
       if (p + width > unit(u)%length .and. (.not. state(now)%advances .or. .not. state(now)%has_pad)) &
-        call set_error(-2, 'end of the record')
+        call set_error(-2, 'End of record')
       state(now)%size = state(now)%size + min(width, max(unit(u)%length - p, 0))
       call fill_memory(address, bytes)
       n = max(width - int(bytes), 0)                 ! the last characters of a field that is too wide
@@ -1444,6 +1657,10 @@ contains
     u = state(now)%u
     if (state(now)%operation == o_length .or. u == 0) return
     if (state(now)%has_format .and. .not. state(now)%is_list) call find_edit(.false.)
+    if (state(now)%is_child) then
+      call finish_child()
+      return
+    end if
     if (state(now)%is_internal) then
       if (state(now)%operation == o_write) call end_line()
       call clear_unit(u)
@@ -1456,6 +1673,7 @@ contains
         call start_line(u)
       end if
     else if (state(now)%has_format) then
+      if (state(now)%status /= 0 .and. unit(u)%length == 0) return
       if (state(now)%advances .or. unit(u)%access == a_direct) then
         call end_line()
       else
@@ -1643,6 +1861,9 @@ contains
       end do
     else
       state(now)%u = find_unit(state(now)%number)
+      if (state(now)%number < -1000 .and. state(now)%number >= -1000 - transfer_limit) then
+        call set_error(5018, 'Inquire statement identifies an internal file')
+      end if
       state(now)%exists = state(now)%number >= 0 .or. state(now)%u > 0
     end if
   end subroutine inquire_unit
@@ -1715,7 +1936,7 @@ contains
     k = now + 1
     u = state(k)%u
     if (which == s_iomsg) then
-      if (state(k)%status /= 0) text = state(k)%message
+      if (allocated(state(k)%message)) text = state(k)%message
       return
     end if
     if (which == s_name) then
