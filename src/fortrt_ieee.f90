@@ -213,7 +213,7 @@ contains
     bits = 0
     select case (class%number)
     case (signaling_nan)
-      bits = infinity64 + 1
+      bits = infinity64 + quiet64/2                    ! as the C library of gcc
     case (quiet_nan)
       bits = infinity64 + quiet64
     case (negative_inf, positive_inf)
@@ -235,7 +235,7 @@ contains
     bits = 0
     select case (class%number)
     case (signaling_nan)
-      bits = 2139095041
+      bits = 2141192192
     case (quiet_nan)
       bits = 2143289344
     case (negative_inf, positive_inf)
@@ -297,13 +297,24 @@ contains
   elemental function ieee_fma_r8(a, b, c) result(x)
     real(real64), intent(in) :: a, b, c
     real(real64) :: x
+    real(real64), parameter :: step = 2.0_real64**500
+    real(real64) :: factor
     type(pair) :: product, sum, rest
     x = a*b + c
-    if (.not. abs(x) <= huge(x) .or. abs(a*b) < 1.0e-290_real64 .or. abs(a*b) > 1.0e290_real64) return
-    product = exact_product(a, b)
-    sum = exact_sum(product%high, c)
+    if (.not. (abs(a) <= huge(a) .and. abs(b) <= huge(b) .and. abs(c) <= huge(c)) .or. .not. abs(a) > 0 .or. &
+        .not. abs(b) > 0) return
+    factor = 1                                       ! that keeps the product and its rest between the limits
+    if (abs(a*b) > 1.0e290_real64 .or. abs(c) > 1.0e290_real64) factor = 1/step
+    if (abs(a*b) < 1.0e-290_real64) factor = step
+    if (factor > 1 .and. abs(c) > 1) return
+    if (abs(a) > abs(b) .eqv. factor < 1) then       ! the larger one gets smaller, the smaller one larger
+      product = exact_product(a*factor, b)
+    else
+      product = exact_product(a, b*factor)
+    end if
+    sum = exact_sum(product%high, c*factor)
     rest = exact_sum(product%low, sum%low)
-    x = sum%high + odd(rest%high, rest%low)
+    x = (sum%high + odd(rest%high, rest%low))/factor
   end function ieee_fma_r8
 
   elemental function ieee_fma_r4(a, b, c) result(x)
