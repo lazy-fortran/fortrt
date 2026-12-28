@@ -27,3 +27,8 @@ main = "make_constants.f90"
 name = "make_elementary_tables"
 source-dir = "tools"
 main = "make_elementary_tables.f90"
+
+[[executable]]
+name = "make_wide"
+source-dir = "tools"
+main = "make_wide.f90"
