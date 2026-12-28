@@ -1,5 +1,5 @@
 !> The functions with 113 bits against those of the compiler, which take them from libquadmath.
-!> The limits are in units in the last place of the result, twice the largest difference of 3000 draws.
+!> The limits are in units in the last place of the result, twice the largest difference of 3000 draws, for the logarithms of 40000.
 !> Near their zeros the Bessel functions are held to the units of 0.1, as the series lose digits there.
 program test_wide_functions
   use, intrinsic :: iso_fortran_env, only: int64
@@ -34,8 +34,8 @@ contains
     real(r16), intent(in) :: x, y, part              ! part lies between 0 and 1
     real(r16) :: far
     call compare('exp', exp_r16(x*100), exp(x*100), 2)
-    call compare('log', log_r16(y), log(y), 14)
-    call compare('log10', log10_r16(y), log10(y), 12)
+    call compare('log', log_r16(y), log(y), 6)
+    call compare('log10', log10_r16(y), log10(y), 6)
     call compare('sin', sin_r16(x), sin(x), 4)
     call compare('cos', cos_r16(x), cos(x), 4)
     call compare('tan', tan_r16(x), tan(x), 6)
@@ -48,9 +48,9 @@ contains
     call compare('sinh', sinh_r16(x), sinh(x), 8)
     call compare('cosh', cosh_r16(x), cosh(x), 6)
     call compare('tanh', tanh_r16(x), tanh(x), 8)
-    call compare('asinh', asinh_r16(x), asinh(x), 26)
-    call compare('acosh', acosh_r16(y + 1), acosh(y + 1), 24)
-    call compare('atanh', atanh_r16(part), atanh(part), 26)
+    call compare('asinh', asinh_r16(x), asinh(x), 6)
+    call compare('acosh', acosh_r16(y + 1), acosh(y + 1), 8)
+    call compare('atanh', atanh_r16(part), atanh(part), 6)
     call compare('sind', sind_r16(x*100), sind(x*100), 4)
     call compare('tand', tand_r16(x), tand(x), 4)
     call compare('asind', asind_r16(part), asind(part), 8)
@@ -99,9 +99,9 @@ contains
     call compare_complex('asin', asin_c16(u), asin(u), 30)
     call compare_complex('acos', acos_c16(u), acos(u), 8)
     call compare_complex('atan', atan_c16(u), atan(u), 10)
-    call compare_complex('asinh', asinh_c16(u), asinh(u), 9)
+    call compare_complex('asinh', asinh_c16(u), asinh(u), 8)
     call compare_complex('acosh', acosh_c16(u), acosh(u), 6)
-    call compare_complex('atanh', atanh_c16(u), atanh(u), 5)
+    call compare_complex('atanh', atanh_c16(u), atanh(u), 6)
     call compare_complex('quotient', quotient_c16(u, v), u/v, 7)
     call compare_complex('power', power_c16_c16(u, v), u**v, 28)
     call compare_complex('whole power', power_c16_i8(u, -7_int64), u**(-7), 26)
