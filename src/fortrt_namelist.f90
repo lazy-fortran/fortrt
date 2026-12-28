@@ -4,7 +4,7 @@ module fortrt_namelist
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_boxes, only: fortrt_box, lower_bound => lower, extent, stride
   use fortrt_number, only: write_number
-  use fortrt_transfer, only: state, now, o_write, b_character, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
+  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_kind_10, put, end_line, next_line, next_letter, step, skip_to_value, &
                              is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line
   implicit none
   private
@@ -52,7 +52,7 @@ contains
     parts(count)%address = box%address
     parts(count)%offset = 0
     parts(count)%bytes = box%length
-    if (base > b_kind_10) then
+    if (base > b_kind_10 .and. base /= b_wide_text) then
       parts(count)%base = base - b_kind_10
       parts(count)%bytes = box%length/16*10
     end if
@@ -108,6 +108,12 @@ contains
     has_ended = .true.
   end subroutine advance
 
+  function has_value(p) result(answer)               ! no object with components
+    integer, intent(in) :: p
+    logical :: answer
+    answer = parts(p)%base < b_derived .or. parts(p)%base == b_wide_text
+  end function has_value
+
   ! ------ Output
 
   recursive subroutine write_part(p, address, prefix)
@@ -117,7 +123,7 @@ contains
     integer(int64) :: index(rank_limit), at
     integer :: q
     logical :: has_ended
-    if (parts(p)%base < b_derived) then
+    if (has_value(p)) then
       call write_values(p, address, prefix//parts(p)%name)
       return
     end if
@@ -186,7 +192,7 @@ contains
       in_line = in_line + 1
       state(now)%is_repeated = repeats > 1
       call write_list_item(parts(p)%base, parts(p)%bytes, before)
-      if (parts(p)%base /= b_character .or. state(now)%delimiter /= ' ' .or. in_line > 5) call put(separator)
+      if (parts(p)%base /= b_character .and. parts(p)%base /= b_wide_text .or. state(now)%delimiter /= ' ' .or. in_line > 5) call put(separator)
       repeats = 1
       if (in_line > 5) then
         in_line = 0
@@ -329,7 +335,7 @@ contains
         if (place%rank > 0 .and. .not. has_subscripts) then
           call read_subscripts(place)
           has_subscripts = .true.
-        else if (parts(place%part)%base == b_character) then
+        else if (parts(place%part)%base == b_character .or. parts(place%part)%base == b_wide_text) then
           call read_substring(place)
         else
           call set_error(5010, 'subscripts behind something that is no array')
@@ -473,19 +479,21 @@ contains
 
   subroutine read_substring(place)                   ! behind (
     type(place_record), intent(inout) :: place
-    integer(int64) :: from, to, by
+    integer(int64) :: from, to, by, unit_bytes       ! unit_bytes: those of a character
     logical :: is_range
+    unit_bytes = 1
+    if (parts(place%part)%base == b_wide_text) unit_bytes = 4
     from = 1
-    to = place%bytes
+    to = place%bytes/unit_bytes
     by = 1
     call read_range(from, to, by, is_range)
-    if (from < 1 .or. to > place%bytes .or. by /= 1 .or. next_letter() /= ')') then
+    if (from < 1 .or. to > place%bytes/unit_bytes .or. by /= 1 .or. next_letter() /= ')') then
       call set_error(5010, 'a part outside of the text')
       return
     end if
     call step()
-    place%address = place%address + from - 1
-    place%bytes = max(0_int64, to - from + 1)
+    place%address = place%address + (from - 1)*unit_bytes
+    place%bytes = max(0_int64, to - from + 1)*unit_bytes
   end subroutine read_substring
 
   recursive subroutine read_place(place, has_ended)  ! has_ended: no values any more
@@ -501,7 +509,7 @@ contains
     at = place%address + sum(index*place%stride)
     is_last = .false.
     do while (.not. is_last)
-      if (parts(p)%base < b_derived) then
+      if (has_value(p)) then
         has_ended = is_at_end()
         if (has_ended .or. state(now)%status /= 0) return
         state(now)%values = state(now)%values + 1

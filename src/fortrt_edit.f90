@@ -18,6 +18,7 @@ module fortrt_edit
   type :: mode_record
     integer :: scale = 0
     logical :: has_plus = .false., has_comma = .false., has_zeros = .false.
+    character(len=1) :: rounding = ' '               !! U D Z C as in RU, RD, RZ and RC, everything else is to the nearest
   end type mode_record
 
   !> A real number of any kind. wide is set for kinds 10 and 16, narrow for the others
@@ -26,6 +27,8 @@ module fortrt_edit
     real(real64) :: narrow = 0
     type(wide_number) :: wide
   end type any_real
+
+  character(len=1) :: way = ' '                      ! of rounding the present number: Z to zero, A away from it, C
 
   interface put_real
     module procedure put_any_real, put_real64
@@ -255,7 +258,38 @@ contains
     end do
   end subroutine find_all_digits
 
-  !> The digits of abs(x) with so many places without the point, at least one digit in front of it. length = 0: too many
+  function wide_of(x) result(wide)
+    type(any_real), intent(in) :: x
+    type(wide_number) :: wide
+    if (x%kind > 8) wide = x%wide
+    if (x%kind <= 8) call unpack_short(8, transfer(x%narrow, 0_int64), wide)
+  end function wide_of
+
+  !> As round_digits, but in the present way
+  subroutine cut_digits(digits, count, point, keep)
+    character(len=*), intent(inout) :: digits
+    integer, intent(inout) :: count, point
+    integer, intent(in) :: keep
+    logical :: is_up
+    if (way /= ' ' .and. keep < count) then
+      is_up = way == 'A' .and. verify(digits(max(keep, 0) + 1:count), '0') > 0
+      if (is_up .and. keep < 0) then                 ! one unit of the last place
+        digits(1:1) = '1'
+        count = 1
+        point = point - keep + 1
+        return
+      end if
+      if (way == 'C' .and. keep >= 0) is_up = digits(keep + 1:keep + 1) >= '5'
+      if (keep >= 0) then
+        digits(keep + 1:keep + 1) = merge('9', '0', is_up)
+        count = keep + 1
+      end if
+    end if
+    call round_digits(digits, count, point, keep)
+  end subroutine cut_digits
+
+  !> The digits of abs(x) with so many places without the point, at least one digit. length = 0: too many.
+  !> places < 0: without the last digits in front of the point
   subroutine find_fixed_digits(x, places, digits, length)
     type(any_real), intent(in) :: x
     integer, intent(in) :: places
@@ -264,7 +298,7 @@ contains
     character(len=digit_limit) :: all
     integer :: count, i, point
     length = 0
-    if (x%kind <= 8) then
+    if (x%kind <= 8 .and. way == ' ' .and. places >= 0) then
       call write_fixed(abs(x%narrow), places, digits, count)
       do i = 1, count
         if (digits(i:i) == '.') cycle
@@ -273,8 +307,8 @@ contains
       end do
       return
     end if
-    call find_all_digits(x%wide, all, count, point)
-    call round_digits(all, count, point, point + places)
+    call find_all_digits(wide_of(x), all, count, point)
+    call cut_digits(all, count, point, point + places)
     if (max(point, 1) + places > len(digits)) return
     do i = min(point, 1), point + places
       if (i < 1 .and. point >= 1) cycle
@@ -282,6 +316,9 @@ contains
       digits(length:length) = '0'
       if (i >= 1 .and. i <= count) digits(length:length) = all(i:i)
     end do
+    if (length > 0) return
+    length = 1
+    digits(1:1) = '0'
   end subroutine find_fixed_digits
 
   subroutine put_any_real(x, edit, mode, text, n)
@@ -291,6 +328,10 @@ contains
     character(len=*), intent(inout) :: text
     integer, intent(out) :: n
     integer :: i
+    way = ' '
+    if (mode%rounding == 'Z' .or. mode%rounding == 'C') way = mode%rounding
+    if (mode%rounding == 'U') way = merge('Z', 'A', is_negative(x))
+    if (mode%rounding == 'D') way = merge('A', 'Z', is_negative(x))
     if (is_nan(x) .or. is_infinite(x)) then
       call put_no_number(x, max(edit%width, 0), mode, text, n)
       return
@@ -367,15 +408,13 @@ contains
     character(len=*), intent(inout) :: text
     integer, intent(out) :: n
     character(len=long_limit) :: digits              ! those of x*10**scale without the point
-    integer :: i, before, lost, length
-    call find_fixed_digits(x, max(places + mode%scale, 0), digits, length)
+    integer :: i, before, length
+    call find_fixed_digits(x, places + mode%scale, digits, length)
     if (length == 0) then
       n = max(width, 1)
       call fill(text, n)
       return
     end if
-    lost = max(-(places + mode%scale), 0)            ! places in front of the point that vanish
-    length = max(length - lost, 0)
     call put_sign(x, mode, text, n)
     before = length - places                         ! digits in front of the point
     i = 1
@@ -418,8 +457,8 @@ contains
     integer, intent(out) :: exponent
     character(len=1100) :: text
     integer :: n, i, k
-    if (x%kind > 8) then
-      call find_first_digits(x%wide, max(count, 1), digits, exponent)
+    if (x%kind > 8 .or. way /= ' ') then
+      call find_first_digits(wide_of(x), max(count, 1), digits, exponent)
       return
     end if
     call write_scientific(abs(x%narrow), max(count, 1) - 1, text, n)
@@ -447,7 +486,7 @@ contains
     character(len=digit_limit) :: all
     integer :: given, point, i
     call find_all_digits(x, all, given, point)
-    call round_digits(all, given, point, count)
+    call cut_digits(all, given, point, count)
     do i = 1, min(count, len(digits))
       digits(i:i) = '0'
       if (i <= given) digits(i:i) = all(i:i)
@@ -463,6 +502,7 @@ contains
     character(len=*), intent(inout) :: text
     integer, intent(out) :: n
     character(len=1100) :: digits
+    character(len=1) :: wanted_way
     integer :: places, before, count, exponent, i, sign, length, wanted
     places = max(edit%digits, 0)
     select case (edit%letter)
@@ -470,7 +510,10 @@ contains
       before = 1
       call find_digits(x, places + 1, digits, exponent)
     case ('N')
+      wanted_way = way
+      if (way == 'A') way = 'Z'
       call find_digits(x, 20, digits, exponent)      ! so many that nothing is rounded up to the next power of ten
+      way = wanted_way
       before = modulo(exponent, 3) + 1
       count = exponent
       call find_digits(x, places + before, digits, exponent)

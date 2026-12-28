@@ -10,7 +10,7 @@ module fortrt_shapes
   use fortrt_temporaries, only: take
   implicit none
   private
-  public :: reshape_any, transpose_any, spread_any, pack_any, unpack_any, cshift_any, eoshift_any, eoshift_t
+  public :: reshape_any, transpose_any, spread_any, pack_any, unpack_any, cshift_any, eoshift_any, eoshift_t, eoshift_w
 
 contains
 
@@ -183,13 +183,22 @@ contains
     call move_rows(result, array, shift, 1, .false., ' ', boundary, dim)
   end subroutine eoshift_t
 
+  subroutine eoshift_w(result, array, shift, boundary, dim)      ! texts of kind 4
+    type(fortrt_box), intent(inout) :: result
+    type(fortrt_box), intent(in) :: array, shift
+    type(fortrt_box), intent(in), optional :: boundary
+    integer(int64), intent(in), optional :: dim
+    character(len=4), parameter :: blank = ' '//achar(0)//achar(0)//achar(0)
+    call move_rows(result, array, shift, 1, .false., blank, boundary, dim)
+  end subroutine eoshift_w
+
   !> Each row along the dimension moves by its own shift, or all by the same one
   subroutine move_rows(result, array, shift, usual, is_circle, blank, boundary, dim)
     type(fortrt_box), intent(inout) :: result
     type(fortrt_box), intent(in) :: array, shift
     integer, intent(in) :: usual                     !! dimension if there is no dim
     logical, intent(in) :: is_circle
-    character(len=1), intent(in) :: blank            !! each byte that comes in without a boundary
+    character(len=*), intent(in), target :: blank    !! comes in without a boundary, repeated
     type(fortrt_box), intent(in), optional :: boundary
     integer(int64), intent(in), optional :: dim
     type(fortrt_box) :: view
@@ -230,7 +239,9 @@ contains
       if (by > 0) edge = edge + kept
       do i = 0, n - kept - 1, bytes
         if (edges == 0) then
-          call fill_bytes(edge + i, blank, bytes)
+          do k = 0, int(bytes) - 1, len(blank)
+            call copy_bytes(edge + i + k, address_of(blank), len(blank, int64))
+          end do
         else if (boundary%rank == 0) then
           call copy_bytes(edge + i, edges, bytes)
         else
@@ -291,14 +302,5 @@ contains
       number = tiny
     end select
   end function number_at
-
-  subroutine fill_bytes(address, value, bytes)
-    integer(int64), intent(in) :: address, bytes
-    character(len=1), intent(in) :: value
-    integer(int64) :: i
-    do i = 0, bytes - 1
-      call copy_bytes(address + i, address_of(value), 1_int64)
-    end do
-  end subroutine fill_bytes
 
 end module fortrt_shapes
