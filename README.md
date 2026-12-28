@@ -38,6 +38,7 @@ Fortran programs          C programs translated by ffc
 | [fortrt_shapes](src/fortrt_shapes.f90) | `reshape`, `transpose`, `spread`, `pack`, `unpack`, `cshift`, `eoshift` for elements of any type |
 | [fortrt_ieee](src/fortrt_ieee.f90) | the procedures of `ieee_exceptions` and `ieee_arithmetic`. Only for programs of ffc |
 | [fortrt_random](src/fortrt_random.f90), [fortrt_clock](src/fortrt_clock.f90), [fortrt_command](src/fortrt_command.f90) | random numbers, time, command line, environment and other programs. Only for programs of ffc |
+| [fortrt_descriptors](src/fortrt_descriptors.f90) | the functions of `ISO_Fortran_binding.h` for C, such as `CFI_establish` |
 | [fortrt_gnu](src/fortrt_gnu.f90) | intrinsic procedures of the dialect `gnu`, as defined in the [standard](https://github.com/lazy-fortran/standard/blob/main/docs/gnu.md). Only for programs of ffc |
 | [fortrt_images](src/fortrt_images.f90) | atomic subroutines and inquiries of a program with one image |
 | [fortrt_transfer](src/fortrt_transfer.f90), [fortrt_format_rules](src/fortrt_format_rules.f90), [fortrt_units](src/fortrt_units.f90), [fortrt_system](src/fortrt_system.f90) | `read`, `write`, `open`, `inquire` and so on, files and units, system calls of Linux. Only for programs of ffc, which supplies the memory and the system call |
