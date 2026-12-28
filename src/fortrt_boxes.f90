@@ -1,14 +1,14 @@
 !> Arrays, allocatable variables and pointers of which only the box is known: the
 !> descriptor of ISO_Fortran_binding.h.
 module fortrt_boxes
-  use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64
+  use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_temporaries, only: take
   use fortrt_stop, only: fail
   implicit none
   private
   public :: fortrt_box, lower, extent, stride
-  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, copy_elements, close_up, &
+  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, reach, copy_elements, close_up, &
             narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, rank_or_star, &
                 fortrt_give_memory
 
@@ -22,6 +22,7 @@ module fortrt_boxes
     integer(int64) :: dimension(3, 15)               !! exists only up to rank
   end type fortrt_box
   integer, parameter :: lower = 1, extent = 2, stride = 3
+  real(real64), parameter :: most_bytes = 2.0_real64**47       !! of a process
   integer, parameter :: rule_size = 0, rule_lower = 1, rule_one = 3
 
   interface
@@ -51,6 +52,14 @@ contains
       count = count*box%dimension(extent, k)
     end do
   end function count_elements
+
+  !> The elements that a procedure may use in an array with one dimension. a(*) does not know its end
+  pure function reach(box) result(count)
+    type(fortrt_box), intent(in) :: box
+    integer(int64) :: count
+    count = box%dimension(extent, 1)
+    if (count < 0) count = huge(count)
+  end function reach
 
   !> size, lbound or ubound of one dimension of an array with a rank that only the box knows
   function bound(box, k, rule) result(value)
@@ -305,14 +314,22 @@ contains
     call make(target, length, rank, first, shape)
   end subroutine refit
 
-  !> Memory for an allocatable variable or pointer
+  !> Memory for an allocatable variable or pointer. The address stays 0 if there is not enough
   subroutine make(target, length, rank, first, shape)
     type(fortrt_box), intent(inout) :: target
     integer(int64), intent(in) :: length
     integer, intent(in) :: rank
     integer(int64), intent(in) :: first(rank), shape(rank)
-    call set_shape(target, length, rank, first, shape)
-    call fortrt_take_memory(count_elements(target)*length, target%address)
+    real(real64) :: bytes
+    integer :: k
+    call set_shape(target, max(length, 0_int64), rank, first, shape)
+    bytes = target%length
+    do k = 1, rank
+      bytes = bytes*shape(k)
+    end do
+    target%address = 0
+    if (bytes > most_bytes) return
+    call fortrt_take_memory(count_elements(target)*target%length, target%address)
   end subroutine make
 
   subroutine set_shape(target, length, rank, first, shape)

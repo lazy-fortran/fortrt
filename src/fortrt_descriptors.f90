@@ -286,7 +286,8 @@ contains
       return
     end if
     if (.not. c_associated(source%base)) then
-      target%base = c_null_ptr
+      if (source%attribute == attribute_allocatable) status = base_is_null
+      if (status == success) target%base = c_null_ptr
       return
     end if
     status = wrong_length
@@ -295,6 +296,10 @@ contains
     if (target%rank /= source%rank) return
     status = wrong_type
     if (target%type /= source%type) return
+    if (source%rank > 0) then
+      status = wrong_descriptor
+      if (source%dim(source%rank)%extent == -1) return            ! assumed size
+    end if
     target%base = source%base
     do k = 1, source%rank
       target%dim(k) = source%dim(k)

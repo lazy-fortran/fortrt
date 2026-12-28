@@ -3,7 +3,7 @@
 module fortrt_random
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, stride, extent, copy_bytes
+  use fortrt_boxes, only: fortrt_box, stride, reach, copy_bytes
   use fortrt_clock, only: nanoseconds, real_time
   implicit none
   private
@@ -111,7 +111,7 @@ contains
     if (present(size)) size = 8
     if (present(put)) then
       words = 0
-      do i = 1, int(min(put%dimension(extent, 1), 8_int64))
+      do i = 1, int(min(reach(put), 8_int64))
         call copy_bytes(transfer(c_loc(word), 0_int64), put%address + (i - 1)*put%dimension(stride, 1), 4_int64)
         words(9 - i) = iand(int(word, int64), 4294967295_int64)
       end do
@@ -122,7 +122,7 @@ contains
       if (all(state == 0)) call fill_state(0_int64)
     else if (present(get)) then
       if (.not. is_seeded) call seed_by_time()
-      do i = 1, int(min(get%dimension(extent, 1), 8_int64))
+      do i = 1, int(min(reach(get), 8_int64))
         words(1) = ieor(state((10 - i)/2), keys((10 - i)/2))
         if (iand(i, 1) == 1) words(1) = shiftr(words(1), 32)
         word = transfer(words(1), word)
