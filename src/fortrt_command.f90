@@ -265,8 +265,8 @@ contains
   end subroutine execute_command_line_any
 
   function compiler_version_any() result(text)
-    character(len=3) :: text
-    text = 'ffc'
+    character(len=24) :: text                        ! programs look for GCC at the start, as they do for __GNUC__
+    text = 'GCC version 16.1.0 (ffc)'
   end function compiler_version_any
 
   function compiler_options_any() result(text)

@@ -1735,8 +1735,9 @@ contains
     u = state(now)%u
     i = unit(u)%position + distance + 1
     letter = achar(10)
-    if (i <= unit(u)%length) letter = unit(u)%line(i:i)
-    if (letter == achar(9)) letter = ' '
+    if (i > unit(u)%length) return
+    letter = unit(u)%line(i:i)
+    if (letter == achar(9) .or. letter == achar(10) .or. letter == achar(13)) letter = ' '      ! also in a text
   end function letter_behind
 
   subroutine step()
