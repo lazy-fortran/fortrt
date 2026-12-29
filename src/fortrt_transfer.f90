@@ -392,7 +392,16 @@ contains
     state(now)%elements = count_elements(box)
     state(now)%step = box%length
     if (box%rank > 0) state(now)%step = box%dimension(stride, 1)
-    if (box%rank > 1) state(now)%box = box
+    if (box%rank > 1) then                           ! memory behind the last dimension belongs to others
+      if (.not. allocated(state(now)%box)) allocate (state(now)%box)
+      state(now)%box%address = box%address
+      state(now)%box%length = box%length
+      state(now)%box%version = box%version
+      state(now)%box%rank = box%rank
+      state(now)%box%attribute = box%attribute
+      state(now)%box%type = box%type
+      state(now)%box%dimension(:, :box%rank) = box%dimension(:, :box%rank)
+    end if
     state(now)%element = 0
   end subroutine set_internal
 
