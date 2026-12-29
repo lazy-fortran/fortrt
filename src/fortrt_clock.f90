@@ -3,7 +3,7 @@ module fortrt_clock
   use, intrinsic :: iso_fortran_env, only: int8, int16, int64, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, stride, reach, copy_bytes
-  use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
+  use fortrt_system, only: system_nanoseconds, open_file, read_file, close_file, for_reading
   implicit none
   private
   public :: nanoseconds, real_time, steady_time, cpu_time_r8, system_clock_i1, system_clock_i2, system_clock_i4, system_clock_i8, &
@@ -18,11 +18,8 @@ contains
 
   function nanoseconds(clock) result(time)
     integer, intent(in) :: clock
-    integer(int64) :: time, ignored
-    integer(int64), target :: parts(2)
-    parts = 0
-    call call_system(228_int64, int(clock, int64), transfer(c_loc(parts), 0_int64), 0_int64, ignored)
-    time = parts(1)*second + parts(2)
+    integer(int64) :: time
+    time = system_nanoseconds(clock)
   end function nanoseconds
 
   subroutine cpu_time_r8(time)

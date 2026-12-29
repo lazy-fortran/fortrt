@@ -3,7 +3,7 @@ module fortrt_command
   use, intrinsic :: iso_fortran_env, only: int32, int64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: address_of
-  use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading
+  use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading, read_command_words
   use fortrt_stop, only: fail
   use fortrt_units, only: flush_all
   implicit none
@@ -92,7 +92,7 @@ contains
       allocate (character(len=room) :: words)
       call fortrt_get_arguments(list)
       if (list == 0) then
-        call read_text('/proc/self/cmdline', words, bytes)
+        call read_command_words(words, bytes)
       else
         call read_list(list, words, bytes)
       end if

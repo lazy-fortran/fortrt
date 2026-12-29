@@ -1,11 +1,12 @@
 !> Files of Linux. The only module that knows its calls.
 module fortrt_system
   use, intrinsic :: iso_fortran_env, only: int64
+  use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: address_of
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder
+            call_system, find_file, is_folder, system_nanoseconds, read_command_words
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -138,5 +139,29 @@ contains
     device = transfer(state(1:8), 0_int64)
     number = transfer(state(9:16), 0_int64)
   end subroutine find_file
+
+  function system_nanoseconds(clock) result(time)
+    integer, intent(in) :: clock
+    integer(int64) :: time, ignored
+    integer(int64), target :: parts(2)
+    parts = 0
+    call call_system(228_int64, int(clock, int64), transfer(c_loc(parts), 0_int64), 0_int64, ignored)
+    time = parts(1)*1000000000_int64 + parts(2)
+  end function system_nanoseconds
+
+  subroutine read_command_words(text, count)
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: count
+    integer :: file, step
+    count = 0
+    call open_file('/proc/self/cmdline', for_reading, file)
+    if (file < 0) return
+    do while (count < len(text))
+      call read_file(file, text(count + 1:), step)
+      if (step == 0) exit
+      count = count + step
+    end do
+    call close_file(file)
+  end subroutine read_command_words
 
 end module fortrt_system
