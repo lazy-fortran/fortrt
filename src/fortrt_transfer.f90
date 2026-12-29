@@ -73,6 +73,7 @@ module fortrt_transfer
     integer(int64) :: record = 0, position = 0       ! rec= and pos=
     logical :: is_broken = .false.                   ! the file ends in the record
     logical :: has_record = .false., has_position = .false.
+    integer :: behind_text = 0                       ! position behind the last characters that were written
     integer :: left = 0                              ! where the statement began in an open line: T counts from there
     integer(int64) :: size = 0                       ! characters read, bytes of iolength
     integer :: number = 0
@@ -118,6 +119,7 @@ module fortrt_transfer
   type(transfer_record) :: state(transfer_limit)
   integer :: now = 0                                 ! the present statement
   integer, parameter :: first_new = -10              ! number that newunit= gives, further ones below it
+  integer :: last_new = 0                            ! the lowest one that newunit= gave
   integer :: scratch_files = 0
   character(len=5400) :: field
   integer, parameter :: values_limit = 100
@@ -905,6 +907,7 @@ contains
     call need(u, p + len(text))
     unit(u)%line(p + 1:p + len(text)) = text
     unit(u)%position = p + len(text)
+    state(now)%behind_text = unit(u)%position
     unit(u)%length = max(unit(u)%length, unit(u)%position)
   end subroutine put
 
@@ -917,6 +920,7 @@ contains
     call need(u, p + int(bytes))
     call fortrt_copy_memory(address_of(unit(u)%line) + p, address, bytes)
     unit(u)%position = p + int(bytes)
+    state(now)%behind_text = unit(u)%position
     unit(u)%length = max(unit(u)%length, unit(u)%position)
   end subroutine put_memory
 
@@ -2087,6 +2091,8 @@ contains
     if (state(now)%mode%has_comma) separator = ';'
     call put_list_real(real_at(address, bytes/2), -1, state(now)%mode, first, a)
     call put_list_real(real_at(second_part(bytes, address), bytes/2), -1, state(now)%mode, second, b)
+    if (index(first(1:a), 'Inf') > 0) a = index(first(1:a), 'Inf') + 2      ! Infinity stands only alone
+    if (index(second(1:b), 'Inf') > 0) b = index(second(1:b), 'Inf') + 2
     width = 2*list_width(bytes/2) + 3
     n = max(width, a + b + 3)
     do i = 1, n
@@ -2367,7 +2373,10 @@ contains
       return
     end if
     if (state(now)%is_internal) then
-      if (state(now)%operation == o_write .and. state(now)%status == 0) call end_line()      ! an error changes nothing
+      if (state(now)%operation == o_write .and. state(now)%status == 0) call end_line()
+      if (state(now)%operation == o_write .and. state(now)%status /= 0 .and. .not. state(now)%is_wide .and. &
+          state(now)%element < state(now)%elements .and. unit(u)%length <= state(now)%element_bytes) &
+        call fortrt_copy_memory(present_element(), address_of(unit(u)%line), int(unit(u)%length, int64))
       call clear_unit(u)
       return
     end if
@@ -2384,6 +2393,7 @@ contains
         call end_line()
       else
         if (unit(u)%position > unit(u)%length) call fill_line(unit(u)%position)
+        unit(u)%position = max(unit(u)%position, state(now)%behind_text)      ! TL with nothing behind it does not count
         call write_line_part(u)
       end if
     else if (unit(u)%access == a_sequential) then
@@ -2461,6 +2471,7 @@ contains
       do while (find_unit(state(now)%number) > 0)
         state(now)%number = state(now)%number - 1
       end do
+      last_new = min(last_new, state(now)%number)
     end if
     u = find_unit(state(now)%number)
     if (u == 0 .and. state(now)%has_number .and. state(now)%number < 0) then
@@ -2577,7 +2588,8 @@ contains
     if (state(now)%status /= 0) return
     u = find_unit(state(now)%number)
     if (u > 0) call disconnect(u, state(now)%file_status == 'D')
-    if (u == 0 .and. state(now)%number < 0) call set_error(5002, 'Bad unit number in CLOSE statement')
+    if (u == 0 .and. state(now)%number < 0 .and. (state(now)%number > first_new .or. state(now)%number < last_new)) &
+      call set_error(5002, 'Bad unit number in CLOSE statement')
   end subroutine close_unit
 
   subroutine place_unit()                            ! backspace, endfile, rewind, flush

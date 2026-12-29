@@ -11,7 +11,7 @@ module fortrt_boxes
   public :: fortrt_copy_memory
   public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, reach, copy_elements, close_up, &
             narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, &
-            rank_or_star, fortrt_give_memory
+            rank_or_star, fortrt_give_memory, fill_elements
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
@@ -216,6 +216,17 @@ contains
       rest = rest/box%dimension(extent, k)
     end do
   end function element_of
+
+  !> The same unit of up to 16 bytes, low and high, again and again
+  subroutine fill_elements(address, bytes, unit, low, high)
+    integer(int64), value :: address, bytes, unit, low, high
+    integer(int64) :: i
+    integer(int64), target :: words(2)
+    words = [low, high]
+    do i = 0, bytes - unit, unit
+      call fortrt_copy_memory(address + i, transfer(c_loc(words(1)), 0_int64), unit)
+    end do
+  end subroutine fill_elements
 
   !> Back from the memory that gather gave
   subroutine scatter(box, address)
