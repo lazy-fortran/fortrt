@@ -8,7 +8,8 @@ module fortrt_units
   implicit none
   private
   public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
-  public :: read_line, read_block, read_exactly, write_line, write_text, need, start_line, place_of, move_to, back_one_line, &
+  public :: read_line, read_block, read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
+            back_one_line, &
             back_one_block, end_here, clear_unit
   public :: f_input, f_output, f_error, f_internal, a_sequential, a_direct, a_stream
 
@@ -54,6 +55,7 @@ module fortrt_units
     integer :: length = 0, position = 0              !! position: characters before the next one
     logical :: is_open_line = .false.                !! the last statement did not advance
     logical :: is_behind_end = .false.
+    character(len=1) :: place = 'A'                  !! asis, rewind or append in open, R behind rewind
     integer(int64) :: line_start = 0                 !! place of the line that was read last
     logical :: has_line_end = .true.                 !! not so for the last one of some files
   end type unit_record
@@ -134,6 +136,7 @@ contains
     unit(u)%position = 0
     unit(u)%is_open_line = .false.
     unit(u)%is_behind_end = .false.
+    unit(u)%place = 'A'
     unit(u)%line_start = 0
     unit(u)%has_line_end = .true.
   end subroutine clear_unit
@@ -291,6 +294,7 @@ contains
     integer, intent(in) :: u
     if (unit(u)%file < 0) return
     if (unit(u)%has_written) then
+      if (unit(u)%is_open_line .and. unit(u)%length > 0) call write_text(u, unit(u)%line(1:unit(u)%length))
       if (unit(u)%is_open_line .and. unit(u)%access == a_sequential) call write_text(u, achar(10))
       call flush_unit(u)
       if (unit(u)%access == a_sequential .or. (unit(u)%access == a_stream .and. unit(u)%is_formatted)) then
@@ -340,6 +344,11 @@ contains
     do
       call next_byte(u, byte)
       if (byte == 10) exit
+      if (byte == 13 .and. unit(u)%file /= f_input) then       ! alone it ends a line as well
+        call next_byte(u, byte)
+        if (byte /= 10 .and. byte >= 0) call move_to(u, place_of(u) - 1)
+        exit
+      end if
       if (byte < 0) then
         unit(u)%has_line_end = .false.
         has_ended = .not. has_some
@@ -383,18 +392,34 @@ contains
     unit(u)%is_open_line = .not. is_ended
   end subroutine write_line
 
+  !> The line up to the position, where the next statement goes on. What is behind it stays in the line
+  subroutine write_line_part(u)
+    integer, intent(in) :: u
+    integer :: i, rest
+    call write_text(u, unit(u)%line(1:unit(u)%position))
+    rest = unit(u)%length - unit(u)%position
+    do i = 1, rest
+      unit(u)%line(i:i) = unit(u)%line(unit(u)%position + i:unit(u)%position + i)
+    end do
+    unit(u)%length = rest
+    unit(u)%position = 0
+    unit(u)%is_open_line = .true.
+  end subroutine write_line_part
+
   !> A record without format: its bytes between two numbers of 4 bytes with their count, as by gfortran
-  subroutine read_block(u, has_ended)
+  subroutine read_block(u, has_ended, is_broken)
     integer, intent(in) :: u
     logical, intent(out) :: has_ended
+    logical, intent(out) :: is_broken                !! the file ends in the record
     integer(int64) :: count
+    is_broken = .false.
     call start_line(u)
     call read_exactly(u, 4_int64, has_ended)
     if (has_ended) return
     count = number_at(u, 1)
     unit(u)%length = 0
-    call read_exactly(u, count, has_ended)
-    if (has_ended) return
+    call read_exactly(u, count, is_broken)
+    if (is_broken) return
     call move_to(u, place_of(u) + 4)
   end subroutine read_block
 
