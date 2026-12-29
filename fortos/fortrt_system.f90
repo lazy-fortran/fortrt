@@ -101,8 +101,8 @@ contains
   function system_nanoseconds(clock) result(time)
     integer, intent(in) :: clock
     integer(int64) :: time
-    if (clock == 0) then
-      call fortrt_system_call(29_int64, 6_int64, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, time)
+    if (clock == 0 .or. clock == 1) then
+      call fortrt_system_call(29_int64, 6_int64, int(clock, int64), 0_int64, 0_int64, 0_int64, 0_int64, time)
     else
       call fortrt_system_call(14_int64, 1_int64, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, time)
     end if
