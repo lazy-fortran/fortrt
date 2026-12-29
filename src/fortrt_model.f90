@@ -65,7 +65,7 @@ contains
   pure elemental function spacing_r8(x) result(y)
     real(real64), intent(in) :: x
     real(real64) :: y
-    y = (x - x)/(x - x)
+    y = x - x                                        ! not a number without a division, which would raise invalid for each x
     if (.not. abs(x) <= huge(x)) return
     y = tiny(x)
     if (abs(x) > 0 .and. exponent_r8(x) - 53 > -1022) y = scale_r8(1.0_real64, int(exponent_r8(x) - 53, int64))
@@ -76,7 +76,7 @@ contains
     real(real32) :: y
     real(real64) :: long
     long = x
-    y = (x - x)/(x - x)
+    y = x - x                                        ! not a number without a division, which would raise invalid for each x
     if (.not. abs(x) <= huge(x)) return
     y = tiny(x)
     if (abs(x) > 0 .and. exponent_r8(long) - 24 > -126) y = real(scale_r8(1.0_real64, int(exponent_r8(long) - 24, int64)), real32)

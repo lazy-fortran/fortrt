@@ -228,7 +228,7 @@ contains
   pure elemental function spacing_r16(x) result(y)
     real(r16), intent(in) :: x
     real(r16) :: y
-    y = (x - x)/(x - x)
+    y = x - x
     if (.not. abs(x) <= huge(x)) return
     y = max(distance(x, 113, -16494), tiny(x))
   end function spacing_r16
@@ -236,7 +236,7 @@ contains
   pure elemental function spacing_r10(x) result(y)
     real(r10), intent(in) :: x
     real(r10) :: y
-    y = (x - x)/(x - x)
+    y = x - x
     if (.not. abs(x) <= huge(x)) return
     y = max(real(distance(real(x, r16), 64, -16445), r10), tiny(x))
   end function spacing_r10
