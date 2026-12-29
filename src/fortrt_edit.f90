@@ -19,6 +19,7 @@ module fortrt_edit
   type :: mode_record
     integer :: scale = 0
     logical :: has_plus = .false., has_comma = .false., has_zeros = .false.
+    logical :: has_unsigned_zeros = .false.          !! what is rounded to zero has no minus
     character(len=1) :: rounding = ' '               !! U D Z C as in RU, RD, RZ and RC, everything else is to the nearest
     character(len=1) :: zero = ' '                   !! in front of the point: P always, S never, otherwise if there is room
   end type mode_record
@@ -344,6 +345,7 @@ contains
     type(mode_record), intent(in) :: mode
     character(len=*), intent(inout) :: text
     integer, intent(out) :: n
+    type(any_real) :: y
     integer :: i
     way = ' '
     if (mode%rounding == 'Z' .or. mode%rounding == 'C') way = mode%rounding
@@ -356,6 +358,14 @@ contains
     select case (edit%letter)
     case ('F')
       call put_fixed(x, edit%width, max(edit%digits, 0), mode, text, n)
+      if (mode%has_unsigned_zeros .and. is_negative(x)) then
+        if (scan(text(1:n), '123456789*') == 0) then
+          y = x
+          y%narrow = abs(x%narrow)
+          y%wide%is_negative = .false.
+          call put_fixed(y, edit%width, max(edit%digits, 0), mode, text, n)
+        end if
+      end if
     case ('G')
       call put_general(x, edit, mode, text, n)
     case default

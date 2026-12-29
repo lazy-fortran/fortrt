@@ -13,9 +13,9 @@ module fortrt_transfer
   use fortrt_wide_texts, only: code_at, put_code, encode, decode
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, read_wide
   use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
-                          read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, back_one_line, &
-                          back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, a_sequential, &
-                          a_direct, a_stream
+                          read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
+                          back_one_line, back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, &
+                          a_sequential, a_direct, a_stream
   implicit none
   private
   public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, &
@@ -46,7 +46,7 @@ module fortrt_transfer
                         s_number = 28, s_named = 29, s_name = 30, s_sequential = 31, s_direct = 32, s_stream = 33, &
                         s_formatted = 34, s_unformatted = 35, s_nextrec = 36, s_read = 37, s_write = 38, s_readwrite = 39, &
                         s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43, s_convert = 44, s_variable_format = 45, &
-                        s_old_widths = 46
+                        s_old_widths = 46, s_unsigned_zeros = 47
   integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
   integer, parameter :: b_kind_10 = 10               ! is added to b_real and b_complex
   integer, parameter :: b_unsigned = 14              ! an integer without sign
@@ -177,6 +177,8 @@ contains
       state(now)%has_position = .true.
     case (s_old_widths)
       state(now)%has_old_widths = .true.
+    case (s_unsigned_zeros)
+      state(now)%mode%has_unsigned_zeros = .true.
     case (s_handled)
       state(now)%handled = int(value)
     case (s_recl)
@@ -2375,7 +2377,8 @@ contains
     if (state(now)%is_internal) then
       if (state(now)%operation == o_write .and. state(now)%status == 0) call end_line()
       if (state(now)%operation == o_write .and. state(now)%status /= 0 .and. .not. state(now)%is_wide .and. &
-          state(now)%element < state(now)%elements .and. unit(u)%length <= state(now)%element_bytes) &
+          state(now)%element < state(now)%elements .and. unit(u)%length > 0 .and. &
+          unit(u)%length <= state(now)%element_bytes) &
         call fortrt_copy_memory(present_element(), address_of(unit(u)%line), int(unit(u)%length, int64))
       call clear_unit(u)
       return

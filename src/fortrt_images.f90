@@ -1,10 +1,12 @@
 !> Images: a program has one. So another image is never asked for and nothing has to wait.
 module fortrt_images
   use, intrinsic :: iso_fortran_env, only: int64
-  use fortrt_boxes, only: fortrt_box
+  use, intrinsic :: iso_c_binding, only: c_loc
+  use fortrt_boxes, only: fortrt_box, fortrt_copy_memory
   implicit none
   private
   public :: num_images_any, image_status_any, team_number_any
+  public :: fortrt_form_team, fortrt_change_team, fortrt_end_team, fortrt_get_team
   public :: event_query_any
   public :: atomic_define_i8, atomic_define_l, atomic_ref_i8, atomic_ref_l, atomic_cas_i8, atomic_cas_l
   public :: atomic_add_any, atomic_and_any, atomic_or_any, atomic_xor_any
@@ -14,7 +16,46 @@ module fortrt_images
     integer(int64) :: posts
   end type event_record
 
+  ! A value of the type team_type is the place of the team in these tables. 0: the initial team
+  integer(int64), allocatable :: numbers(:), parents(:)
+  integer(int64) :: teams = 0, current = 0
+  integer(int64), parameter :: stopped_image = 6000  ! as in iso_fortran_env
+
 contains
+
+  integer(int64) function fortrt_form_team(number) result(team)
+    integer(int64), intent(in), value :: number
+    integer(int64), allocatable :: more(:)
+    if (.not. allocated(numbers)) allocate (numbers(16), parents(16))
+    if (teams == size(numbers)) then
+      allocate (more(2*teams))
+      more(:teams) = numbers
+      call move_alloc(more, numbers)
+      allocate (more(2*teams))
+      more(:teams) = parents
+      call move_alloc(more, parents)
+    end if
+    teams = teams + 1
+    numbers(teams) = number
+    parents(teams) = current
+    team = teams
+  end function fortrt_form_team
+
+  subroutine fortrt_change_team(team)
+    integer(int64), intent(in), value :: team
+    current = team
+  end subroutine fortrt_change_team
+
+  subroutine fortrt_end_team()
+    if (current > 0) current = parents(current)
+  end subroutine fortrt_end_team
+
+  integer(int64) function fortrt_get_team(level) result(team)      ! as in iso_fortran_env, -1: the present one, -2: its parent
+    integer(int64), intent(in), value :: level
+    team = current
+    if (level == -2 .and. current > 0) team = parents(current)
+    if (level == -3) team = 0
+  end function fortrt_get_team
 
   subroutine clear(stat)
     integer(int64), intent(out), optional :: stat
@@ -30,13 +71,18 @@ contains
   function team_number_any(team) result(number)
     type(fortrt_box), intent(in), optional :: team
     integer(int64) :: number
+    integer(int64), target :: place
+    place = current
+    if (present(team)) call fortrt_copy_memory(transfer(c_loc(place), 0_int64), team%address, 8_int64)
     number = -1
+    if (place > 0) number = numbers(place)
   end function team_number_any
 
   elemental function image_status_any(image) result(status)
     integer(int64), intent(in) :: image
     integer(int64) :: status
     status = 0
+    if (image /= 1) status = stopped_image           ! there is no such image
   end function image_status_any
 
   subroutine event_query_any(event, count, stat)     ! the event is the number of its posts
