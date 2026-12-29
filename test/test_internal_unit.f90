@@ -45,3 +45,87 @@ program test_internal_unit
     error stop 'internal unit: wrong dimensions'
   print *, 'internal unit: ok'
 end program test_internal_unit
+
+! The compiler supplies the operations of the system. This test needs only the copy of memory and the memory of the thread.
+subroutine fortrt_copy_memory(to, from, bytes)
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
+  use, intrinsic :: iso_fortran_env, only: int8, int64
+  implicit none
+  integer(int64), intent(in) :: to, from, bytes
+  integer(int8), pointer :: target_bytes(:), source_bytes(:)
+
+  call c_f_pointer(transfer(to, target_address()), target_bytes, [bytes])
+  call c_f_pointer(transfer(from, target_address()), source_bytes, [bytes])
+  target_bytes = source_bytes
+contains
+  type(c_ptr) function target_address()
+    use, intrinsic :: iso_c_binding, only: c_null_ptr
+    target_address = c_null_ptr
+  end function target_address
+end subroutine fortrt_copy_memory
+
+subroutine fortrt_thread_memory(address)
+  use, intrinsic :: iso_c_binding, only: c_loc
+  use, intrinsic :: iso_fortran_env, only: int8, int64
+  implicit none
+  integer(int64), intent(out) :: address
+  integer(int8), target, save :: memory(768) = 0_int8
+
+  address = transfer(c_loc(memory), address)
+end subroutine fortrt_thread_memory
+
+subroutine fortrt_take_memory(bytes, address)
+  use, intrinsic :: iso_fortran_env, only: int64
+  implicit none
+  integer(int64), intent(in) :: bytes
+  integer(int64), intent(out) :: address
+
+  address = bytes
+  error stop 'internal unit: memory not expected'
+end subroutine fortrt_take_memory
+
+subroutine fortrt_give_memory(bytes, address)
+  use, intrinsic :: iso_fortran_env, only: int64
+  implicit none
+  integer(int64), intent(in) :: bytes, address
+
+  if (bytes /= address) error stop 'internal unit: memory not expected'
+end subroutine fortrt_give_memory
+
+subroutine fortrt_system_call(number, a, b, c, d, e, f, result)
+  use, intrinsic :: iso_fortran_env, only: int64
+  implicit none
+  integer(int64), intent(in) :: number, a, b, c, d, e, f
+  integer(int64), intent(out) :: result
+
+  result = number + a + b + c + d + e + f
+  error stop 'internal unit: call of the system not expected'
+end subroutine fortrt_system_call
+
+subroutine fortrt_lock_library()
+end subroutine fortrt_lock_library
+
+subroutine fortrt_unlock_library()
+end subroutine fortrt_unlock_library
+
+subroutine get_byte(byte)
+  implicit none
+  integer, intent(out) :: byte
+
+  byte = -1
+end subroutine get_byte
+
+subroutine put_byte(byte)
+  implicit none
+  integer, intent(in) :: byte
+
+  if (byte > 255) error stop 'internal unit: no byte'
+end subroutine put_byte
+
+subroutine put_error_byte(byte)
+  use, intrinsic :: iso_fortran_env, only: error_unit
+  implicit none
+  integer, intent(in) :: byte
+
+  write (error_unit, '(a)', advance='no') achar(byte)
+end subroutine put_error_byte
