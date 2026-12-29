@@ -362,12 +362,12 @@ contains
       case ('(')
         call step()
         if (place%rank > 0 .and. .not. has_subscripts) then
-          call read_subscripts(place)
+          call read_subscripts(place, whole)
           has_subscripts = .true.
         else if (parts(place%part)%base == b_character .or. parts(place%part)%base == b_wide_text) then
-          call read_substring(place)
+          call read_substring(place, whole)
         else
-          call set_error(5010, 'subscripts behind something that is no array')
+          call set_error(5010, 'Qualifier for a scalar or non-character namelist object '//whole)
         end if
       case ('%')
         call step()
@@ -382,7 +382,7 @@ contains
           has_subscripts = parts(inner)%rank == 0
         end if
       case default
-        call set_error(5010, 'no = behind a name of the namelist')
+        call set_error(5010, 'Equal sign must follow namelist object name '//whole)
       end select
     end do
     if (state(now)%status /= 0) return
@@ -440,9 +440,11 @@ contains
     call skip_to_value()
   end subroutine read_integer
 
-  subroutine read_range(from, to, by, is_range)      ! 3, 2:4, ::2. The values that are not given stay
+  !> 3, 2:4, ::2. The values that are not given stay. place: in a message, for a part of a text or an array with this name
+  subroutine read_range(from, to, by, is_range, place, name)
     integer(int64), intent(inout) :: from, to, by
     logical, intent(out) :: is_range
+    character(len=*), intent(in) :: place, name
     logical :: has_from, is_given
     call read_integer(from, has_from)
     is_range = next_letter() == ':'
@@ -452,18 +454,19 @@ contains
       if (next_letter() == ':') then
         call step()
         call read_integer(by, is_given)
-        if (.not. is_given) call set_error(5010, 'no step behind the second colon')
+        if (.not. is_given) by = 0
       end if
     else
       to = from
-      if (.not. has_from) call set_error(5010, 'no subscript')
+      if (.not. has_from) call set_error(5010, 'Bad character in '//place//' for namelist variable '//name)
     end if
-    if (by == 0) call set_error(5010, 'a section with the step 0')
-    if (by == 0) by = 1
+    if (scan(next_letter(), ',):') == 0) call set_error(5010, 'Bad character in '//place//' for namelist variable '//name)
   end subroutine read_range
 
-  subroutine read_subscripts(place)                  ! behind (
+  subroutine read_subscripts(place, name)            ! behind (
     type(place_record), intent(inout) :: place
+    character(len=*), intent(in) :: name             ! for a message
+    character(len=1) :: digit
     integer(int64) :: from, to, by, last
     integer :: k, p
     logical :: is_range, has_range, is_single(rank_limit)
@@ -474,10 +477,12 @@ contains
       last = from + place%extent(k) - 1
       to = last
       by = 1
-      call read_range(from, to, by, is_range)
+      digit = achar(iachar('0') + mod(k, 10))
+      call read_range(from, to, by, is_range, 'index', name)
+      if (by == 0) call set_error(5010, 'Bad range in index '//digit//' for namelist variable '//name)
       if (state(now)%status /= 0) return
       if (from < parts(p)%lower(k) .or. from > last .or. to < parts(p)%lower(k) .or. to > last) then
-        call set_error(5010, 'a subscript outside of the bounds of the array')
+        call set_error(5010, 'Index '//digit//' out of range for namelist variable '//name)
         return
       end if
       place%first(k) = from - parts(p)%lower(k)
@@ -490,7 +495,7 @@ contains
       end if
       if (state(now)%status /= 0) return
       if (next_letter() /= merge(')', ',', k == place%rank)) then
-        call set_error(5010, 'the subscripts do not fit the array')
+        call set_error(5010, 'Bad number of index fields for namelist variable '//name)
         return
       end if
       call step()
@@ -506,8 +511,9 @@ contains
     end do
   end subroutine read_subscripts
 
-  subroutine read_substring(place)                   ! behind (
+  subroutine read_substring(place, name)             ! behind (
     type(place_record), intent(inout) :: place
+    character(len=*), intent(in) :: name             ! for a message
     integer(int64) :: from, to, by, unit_bytes       ! unit_bytes: those of a character
     logical :: is_range
     unit_bytes = 1
@@ -515,9 +521,10 @@ contains
     from = 1
     to = place%bytes/unit_bytes
     by = 1
-    call read_range(from, to, by, is_range)
+    call read_range(from, to, by, is_range, 'substring qualifier', name)
+    if (.not. is_range) call set_error(5010, 'Missing colon in substring qualifier for namelist variable '//name)
     if (from < 1 .or. to > place%bytes/unit_bytes .or. by /= 1 .or. next_letter() /= ')') then
-      call set_error(5010, 'a part outside of the text')
+      call set_error(5010, 'Substring out of range for namelist variable '//name)
       return
     end if
     call step()

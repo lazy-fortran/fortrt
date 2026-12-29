@@ -417,7 +417,7 @@ contains
     integer :: u
     logical :: has_ended
     c = ' '
-    status = 1
+    status = -1
     u = find_unit(int(number))
     if (u == 0) return
     call start_line(u)
@@ -443,7 +443,7 @@ contains
     character(len=*), intent(in) :: c
     integer(int64) :: status
     integer :: u
-    status = 1
+    status = -1
     u = find_unit(int(number))
     if (u == 0) return
     call write_text(u, c(1:1))

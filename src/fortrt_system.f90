@@ -5,7 +5,7 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system
+            call_system, find_file, is_folder
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -20,7 +20,9 @@ module fortrt_system
   integer, parameter :: make_missing = 64, make_new = 64 + 128
 
   integer(int64), parameter :: c_read = 0, c_write = 1, c_open = 2, c_close = 3, c_place = 8, c_access = 21, c_cut = 77, &
+                               c_state = 4, c_remove_folder = 84, &
                                c_remove = 87
+  integer, parameter :: is_folder = 21               !! an error
   integer :: last_error = 0                          !! number of the system, 0: none
 
 contains
@@ -106,6 +108,7 @@ contains
     integer(int64) :: result
     text = name//achar(0)
     call system(c_remove, address_of(text), 0_int64, 0_int64, result)
+    if (last_error == is_folder) call system(c_remove_folder, address_of(text), 0_int64, 0_int64, result)
   end subroutine remove_file
 
   function can_use(name, mode) result(answer)        ! 0 it exists, 2 write, 4 read
@@ -118,5 +121,22 @@ contains
     call system(c_access, address_of(text), int(mode, int64), 0_int64, result)
     answer = result == 0
   end function can_use
+
+  !> The device and the number of a file, which are the same for all its names. 0: there is no such file
+  subroutine find_file(name, device, number)
+    character(len=*), intent(in) :: name
+    integer(int64), intent(out) :: device, number
+    character(len=len(name) + 1), target :: text
+    character(len=144), target :: state
+    integer(int64) :: result
+    text = name//achar(0)
+    state = ' '
+    call system(c_state, address_of(text), address_of(state), 0_int64, result)
+    device = 0
+    number = 0
+    if (result /= 0) return
+    device = transfer(state(1:8), 0_int64)
+    number = transfer(state(9:16), 0_int64)
+  end subroutine find_file
 
 end module fortrt_system

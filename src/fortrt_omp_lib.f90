@@ -11,7 +11,8 @@ module fortrt_omp_lib
   public
   private :: settings, setting, thread_number, team_size, team_level, active_level, number_at_level, size_at_level, processors, &
              thread_limit, lock_word, unlock_word, try_word, region_key, loop_static, loop_auto, nest_record, find_nest
-  private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, fortrt_give_memory, &
+  private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
+             fortrt_give_memory, &
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, default_allocator, allocated_memory, &
              alignment_of, is_there
 
