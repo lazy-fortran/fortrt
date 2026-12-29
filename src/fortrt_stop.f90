@@ -4,7 +4,7 @@ module fortrt_stop
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: fail, end_text, announce_text, announce_number
+  public :: fail, fail_check, end_text, announce_text, announce_number
 
   interface
     subroutine put_error_byte(byte)
@@ -19,6 +19,36 @@ contains
     call end_text(message)
     stop 2, quiet=.true.
   end subroutine fail
+
+  !> A mistake that the compiler was asked to look for. In the message achar(1), achar(2) and achar(3) are the numbers, and achar(4)
+  !> says that the first one is not between the others
+  subroutine fail_check(first, second, third, message)
+    integer(int64), value :: first, second, third
+    character(len=*), intent(in) :: message
+    integer :: i
+    do i = 1, len(message)
+      select case (ichar(message(i:i)))
+      case (1)
+        call put_number(first)
+      case (2)
+        call put_number(second)
+      case (3)
+        call put_number(third)
+      case (4)
+        if (first < second) then
+          call put_text('below lower bound of ')
+          call put_number(second)
+        else
+          call put_text('above upper bound of ')
+          call put_number(third)
+        end if
+      case default
+        call put_text(message(i:i))
+      end select
+    end do
+    call put_error_byte(10)
+    stop 2, quiet=.true.
+  end subroutine fail_check
 
   !> stop 'text'
   subroutine end_text(text)
@@ -40,9 +70,26 @@ contains
   subroutine announce_number(number, is_error, is_quiet)
     integer(int64), value :: number
     integer, value :: is_error, is_quiet
-    integer(int64) :: rest
-    integer :: i, first
     character(len=20) :: digits
+    integer :: first
+    call write_digits(number, digits, first)
+    call announce_text(is_error, is_quiet, digits(first:20))
+  end subroutine announce_number
+
+  subroutine put_number(number)
+    integer(int64), intent(in) :: number
+    character(len=20) :: digits
+    integer :: first
+    call write_digits(number, digits, first)
+    call put_text(digits(first:20))
+  end subroutine put_number
+
+  subroutine write_digits(number, digits, first)     ! in digits(first:20)
+    integer(int64), intent(in) :: number
+    character(len=20), intent(out) :: digits
+    integer, intent(out) :: first
+    integer(int64) :: rest
+    integer :: i
     rest = abs(number)
     digits = ' '
     first = 21
@@ -56,8 +103,7 @@ contains
       first = first - 1
       digits(first:first) = '-'
     end if
-    call announce_text(is_error, is_quiet, digits(first:20))
-  end subroutine announce_number
+  end subroutine write_digits
 
   subroutine put_text(text)
     character(len=*), intent(in) :: text

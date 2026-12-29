@@ -8,6 +8,7 @@ module fortrt_shapes
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, extent, stride, gather, scatter, new_array, count_elements, address_of, copy_bytes
   use fortrt_temporaries, only: take
+  use fortrt_stop, only: fail
   implicit none
   private
   public :: reshape_any, transpose_any, spread_any, pack_any, unpack_any, cshift_any, eoshift_any, eoshift_t, eoshift_w
@@ -19,8 +20,9 @@ contains
     type(fortrt_box), intent(in) :: source, shape
     type(fortrt_box), intent(in), optional :: pad, order
     type(fortrt_box) :: view
-    integer(int64) :: sizes(15), row, total, known, step, from, places
+    integer(int64) :: sizes(15), row, total, known, step, from, places, place
     integer :: rank, k
+    logical :: is_used(15)
     rank = int(shape%dimension(extent, 1))
     places = gather(shape)
     do k = 1, rank
@@ -45,8 +47,13 @@ contains
     if (.not. present(order)) return
     call copy_box(view, result)
     places = gather(order)
+    is_used = .false.
     do k = 1, rank
-      view%dimension(:, k) = result%dimension(:, int(number_at(places, order%length, int(k - 1, int64))))
+      place = number_at(places, order%length, int(k - 1, int64))
+      if (place < 1 .or. place > rank) call fail('Fortran runtime error: reshape has a wrong number in order')
+      if (is_used(place)) call fail('Fortran runtime error: reshape has the same number twice in order')
+      is_used(place) = .true.
+      view%dimension(:, k) = result%dimension(:, place)
     end do
     call scatter(view, row)
   end subroutine reshape_any
@@ -150,6 +157,7 @@ contains
     n = 0
     do i = 0, count_elements(result) - 1
       if (number_at(marks, mask%length, i) /= 0) then
+        if (n == vector%dimension(extent, 1)) call fail('Fortran runtime error: unpack has too few elements in vector')
         from = row + n*bytes
         n = n + 1
       else
