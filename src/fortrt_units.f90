@@ -42,6 +42,9 @@ module fortrt_units
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
     logical :: is_asynchronous = .false.
+    character(len=1) :: carriage = 'L'               !! what ends a line: L a line feed, N nothing, F the first letter says it
+    character(len=1) :: share = ' '                  !! R denyrw, N denynone
+    logical :: is_protected = .false.                !! readonly: close does not delete the file
     logical :: is_turned = .false.                   !! the highest byte of a number without a format comes first
     character(len=1) :: rounding = ' ', sign = ' '   !! sign: P, S, D as given, blank if not
     integer(int64) :: record_bytes = 0
@@ -128,6 +131,9 @@ contains
     unit(u)%is_utf8 = .false.
     unit(u)%is_asynchronous = .false.
     unit(u)%is_turned = .false.
+    unit(u)%carriage = 'L'
+    unit(u)%share = ' '
+    unit(u)%is_protected = .false.
     unit(u)%rounding = ' '
     unit(u)%record_bytes = 0
     unit(u)%next_record = 1
@@ -309,7 +315,7 @@ contains
     if (unit(u)%file < 0) return
     if (unit(u)%has_written) then
       if (unit(u)%is_open_line .and. unit(u)%length > 0) call write_text(u, unit(u)%line(1:unit(u)%length))
-      if (unit(u)%is_open_line .and. unit(u)%access == a_sequential) call write_text(u, achar(10))
+      if (unit(u)%is_open_line .and. unit(u)%access == a_sequential .and. unit(u)%carriage == 'L') call write_text(u, achar(10))
       call flush_unit(u)
       if (unit(u)%access == a_sequential .or. (unit(u)%access == a_stream .and. unit(u)%is_formatted)) then
         call cut_file(unit(u)%file, place_of(u))
@@ -427,18 +433,43 @@ contains
   subroutine write_line(u, is_ended)                 ! what the line has now
     integer, intent(in) :: u
     logical, intent(in) :: is_ended
-    call write_text(u, unit(u)%line(1:unit(u)%length))
-    if (is_ended) call write_text(u, achar(10))
+    if (is_ended .and. unit(u)%carriage == 'F') then
+      call write_controlled(u, unit(u)%length, .true.)
+    else
+      call write_text(u, unit(u)%line(1:unit(u)%length))
+      if (is_ended .and. unit(u)%carriage == 'L') call write_text(u, achar(10))
+    end if
     unit(u)%length = 0
     unit(u)%position = 0
     unit(u)%is_open_line = .not. is_ended
   end subroutine write_line
 
+  !> The first letter moves the paper: carriagecontrol='fortran' of DEC
+  subroutine write_controlled(u, length, is_ended)
+    integer, intent(in) :: u, length
+    logical, intent(in) :: is_ended
+    character(len=1) :: letter
+    letter = ' '
+    if (length > 0) letter = unit(u)%line(1:1)
+    select case (letter)
+    case ('+', achar(0))
+    case ('0')
+      call write_text(u, achar(10)//achar(10))
+    case ('1')
+      call write_text(u, achar(12))
+    case default
+      call write_text(u, achar(10))
+    end select
+    call write_text(u, unit(u)%line(2:length))
+    if (is_ended .and. letter /= '$' .and. letter /= achar(0)) call write_text(u, achar(13))
+  end subroutine write_controlled
+
   !> The line up to the position, where the next statement goes on. What is behind it stays in the line
   subroutine write_line_part(u)
     integer, intent(in) :: u
     integer :: i, rest
-    call write_text(u, unit(u)%line(1:unit(u)%position))
+    if (unit(u)%carriage == 'F') call write_controlled(u, unit(u)%position, .false.)
+    if (unit(u)%carriage /= 'F') call write_text(u, unit(u)%line(1:unit(u)%position))
     rest = unit(u)%length - unit(u)%position
     do i = 1, rest
       unit(u)%line(i:i) = unit(u)%line(unit(u)%position + i:unit(u)%position + i)

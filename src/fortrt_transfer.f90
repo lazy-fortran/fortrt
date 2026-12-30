@@ -10,7 +10,7 @@ module fortrt_transfer
                          long_limit
   use fortrt_format_rules, only: check_format
   use fortrt_number, only: read_number, write_number
-  use fortrt_stop, only: fail
+  use fortrt_stop, only: fail, warn
   use fortrt_wide_texts, only: code_at, put_code, encode, decode
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, read_wide
   use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
@@ -48,7 +48,7 @@ module fortrt_transfer
                         s_number = 28, s_named = 29, s_name = 30, s_sequential = 31, s_direct = 32, s_stream = 33, &
                         s_formatted = 34, s_unformatted = 35, s_nextrec = 36, s_read = 37, s_write = 38, s_readwrite = 39, &
                         s_iolength = 40, s_id = 41, s_pending = 42, s_leading_zero = 43, s_convert = 44, s_variable_format = 45, &
-                        s_old_widths = 46, s_unsigned_zeros = 47
+                        s_old_widths = 46, s_unsigned_zeros = 47, s_carriage = 48, s_share = 49, s_readonly = 50
   integer, parameter :: b_integer = 1, b_real = 2, b_complex = 3, b_logical = 4, b_character = 5
   integer, parameter :: b_kind_10 = 10               ! is added to b_real and b_complex
   integer, parameter :: b_unsigned = 14              ! an integer without sign
@@ -112,6 +112,8 @@ module fortrt_transfer
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
     logical :: is_utf8 = .false., is_asynchronous = .false.
     logical :: is_turned = .false.                   !! convert='big_endian'
+    character(len=1) :: carriage = 'L', share = ' '
+    logical :: is_protected = .false.                !! readonly
     integer(int64) :: record_bytes = 0
     logical :: has_record_bytes = .false.
     character(len=8) :: format_word = ' '            !! a specifier that only a formatted file can have
@@ -182,6 +184,13 @@ contains
       state(now)%has_old_widths = .true.
     case (s_unsigned_zeros)
       state(now)%mode%has_unsigned_zeros = .true.
+    case (s_convert)
+      state(now)%is_turned = .true.
+    case (s_share)
+      state(now)%share = 'N'
+      if (value == 2) state(now)%share = 'R'
+    case (s_readonly)
+      state(now)%is_protected = .true.
     case (s_handled)
       state(now)%handled = int(value)
     case (s_recl)
@@ -270,6 +279,11 @@ contains
       state(now)%is_asynchronous = letter == 'Y'
     case (s_convert)
       state(now)%is_turned = letter == 'B' .or. letter == 'S'
+    case (s_carriage)
+      state(now)%carriage = letter
+    case (s_share)
+      state(now)%share = 'N'
+      if (large_text(text) == 'DENYRW') state(now)%share = 'R'
     end select
   end subroutine set_text
 
@@ -277,7 +291,7 @@ contains
   subroutine check_word(which, text)
     integer, intent(in) :: which
     character(len=*), intent(in) :: text
-    character(len=12) :: name
+    character(len=15) :: name
     character(len=60) :: words
     character(len=30) :: place
     select case (which)
@@ -321,6 +335,12 @@ contains
     case (s_encoding)
       name = 'ENCODING'
       words = 'DEFAULT,UTF-8'
+    case (s_carriage)
+      name = 'CARRIAGECONTROL'
+      words = 'FORTRAN,LIST,NONE'
+    case (s_share)
+      name = 'SHARE'
+      words = 'DENYRW,DENYNONE'
     case (s_asynchronous)
       name = 'ASYNCHRONOUS'
       words = 'YES,NO'
@@ -696,6 +716,7 @@ contains
     call new_unit(u)
     unit(u)%number = number
     unit(u)%is_formatted = state(now)%has_format
+    unit(u)%is_turned = state(now)%is_turned
     call write_number(int(number, int64), text, n)
     call connect(u, 'fort.'//text(1:n), 'U', ' ', error)
     if (error /= 0) then
@@ -2048,7 +2069,7 @@ contains
         if (field(i:i) == '-') sign = -1
         if (field(i:i) == '-' .or. field(i:i) == '+') i = i + 1
       end if
-      ok = i <= n
+      ok = i <= n .or. (state(now)%has_old_widths .and. index('EDQ', letter) > 0)      ! 8e is 8e0 for DEC
       do i = i, n
         if (index('0123456789', field(i:i)) == 0) ok = .false.
         if (exponent < 100000) exponent = 10*exponent + iachar(field(i:i)) - iachar('0')
@@ -2522,6 +2543,9 @@ contains
     character(len=20) :: text
     character(len=1) :: status
     logical :: is_same
+    if (state(now)%is_protected .and. (state(now)%action == 'W' .or. state(now)%action == 'B')) &
+      call set_error(5002, 'ACTION conflicts with READONLY in OPEN statement')
+    if (state(now)%is_protected) state(now)%action = 'R'
     call check_open()
     if (state(now)%status /= 0) return
     if (.not. state(now)%has_number) then
@@ -2575,6 +2599,9 @@ contains
     if (state(now)%form /= ' ') unit(u)%is_formatted = state(now)%form == 'F'
     unit(u)%record_bytes = state(now)%record_bytes
     unit(u)%is_turned = state(now)%is_turned
+    unit(u)%carriage = state(now)%carriage
+    unit(u)%share = state(now)%share
+    unit(u)%is_protected = state(now)%is_protected
     call set_modes(u)
     if (state(now)%place == 'P') call go_to_end(u)
     if (state(now)%place == 'E' .or. state(now)%place == 'P') unit(u)%place = state(now)%place
@@ -2646,7 +2673,13 @@ contains
     integer :: u
     if (state(now)%status /= 0) return
     u = find_unit(state(now)%number)
-    if (u > 0) call disconnect(u, state(now)%file_status == 'D')
+    if (u > 0) then
+      if (unit(u)%is_protected .and. state(now)%file_status == 'D') then
+        call warn('STATUS set to DELETE on CLOSE but file protected by READONLY specifier')
+        state(now)%file_status = 'K'
+      end if
+      call disconnect(u, state(now)%file_status == 'D')
+    end if
     if (u == 0 .and. state(now)%number < 0 .and. (state(now)%number > first_new .or. state(now)%number < last_new)) &
       call set_error(5002, 'Bad unit number in CLOSE statement')
   end subroutine close_unit
@@ -2808,7 +2841,7 @@ contains
     end if
     text = 'UNDEFINED'
     if (which == s_sequential .or. which == s_direct .or. which == s_stream .or. which == s_formatted .or. &
-        which == s_encoding .or. which == s_unformatted .or. which == s_read .or. &
+        which == s_encoding .or. which == s_unformatted .or. which == s_read .or. which == s_convert .or. &
         which == s_write .or. which == s_readwrite) text = 'UNKNOWN'
     if (u == 0) return
     if (.not. unit(u)%is_formatted) then             ! what only a file with formats has
@@ -2868,6 +2901,17 @@ contains
       if (place == 0 .and. unit(u)%place == 'E') text = 'REWIND'
       if (place > 0) text = 'UNSPECIFIED'
       if ((place > 0 .or. unit(u)%place == 'P' .or. unit(u)%is_behind_end) .and. place >= file_size(unit(u)%file)) text = 'APPEND'
+    case (s_convert)
+      text = 'LITTLE_ENDIAN'
+      if (unit(u)%is_turned) text = 'BIG_ENDIAN'
+    case (s_carriage)
+      text = 'LIST'
+      if (unit(u)%carriage == 'N') text = 'NONE'
+      if (unit(u)%carriage == 'F') text = 'FORTRAN'
+    case (s_share)
+      text = 'NODENY'
+      if (unit(u)%share == 'R') text = 'DENYRW'
+      if (unit(u)%share == 'N') text = 'DENYNONE'
     case (s_sign)
       text = 'PROCESSOR_DEFINED'
       if (unit(u)%sign == 'P') text = 'PLUS'
