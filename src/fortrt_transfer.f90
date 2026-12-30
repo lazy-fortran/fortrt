@@ -3,7 +3,8 @@
 module fortrt_transfer
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, lower, extent, stride, count_elements, copy_elements, address_of, element_of
+  use fortrt_boxes, only: fortrt_box, lower, extent, stride, count_elements, copy_elements, address_of, element_of, &
+                          is_contiguous_any
   use fortrt_edit, only: edit_record, mode_record, any_real, real_of, put_integer, put_long, put_unsigned, put_bits, &
                put_real, put_list_real, &
                          long_limit
@@ -16,6 +17,7 @@ module fortrt_transfer
                           read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
                           back_one_line, back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, &
                           a_sequential, a_direct, a_stream
+  use fortrt_units, only: read_memory
   implicit none
   private
   public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, &
@@ -83,6 +85,7 @@ module fortrt_transfer
     logical :: has_child = .false., is_child = .false.
     ! An internal unit
     integer(int64) :: address = 0, element_bytes = 0, step = 0, elements = 0, element = 0
+    logical :: is_one_text = .false.                 ! a scalar
     logical :: is_wide = .false.                     ! of kind 4. Its line is UTF-8
     type(fortrt_box), allocatable :: box             ! an array whose elements have other distances
     ! The format
@@ -107,7 +110,7 @@ module fortrt_transfer
     ! open, close, inquire
     character(len=:), allocatable :: file
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
-    logical :: is_utf8 = .false.
+    logical :: is_utf8 = .false., is_asynchronous = .false.
     logical :: is_turned = .false.                   !! convert='big_endian'
     integer(int64) :: record_bytes = 0
     logical :: has_record_bytes = .false.
@@ -263,6 +266,8 @@ contains
       if (large_text(text) == 'READWRITE') state(now)%action = 'B'
     case (s_encoding)
       state(now)%is_utf8 = letter == 'U'
+    case (s_asynchronous)
+      state(now)%is_asynchronous = letter == 'Y'
     case (s_convert)
       state(now)%is_turned = letter == 'B' .or. letter == 'S'
     end select
@@ -390,6 +395,7 @@ contains
     state(now)%address = box%address
     state(now)%element_bytes = box%length
     state(now)%elements = count_elements(box)
+    state(now)%is_one_text = box%rank == 0
     state(now)%step = box%length
     if (box%rank > 0) state(now)%step = box%dimension(stride, 1)
     if (box%rank > 1) then                           ! memory behind the last dimension belongs to others
@@ -435,6 +441,7 @@ contains
   function wants_defined() result(answer)            ! the next descriptor is dt
     logical :: answer
     answer = .true.
+    if (state(now)%status /= 0) state(now)%values = state(now)%values + 1
     if (state(now)%status /= 0) return
     call find_edit(.true.)
     answer = state(now)%edit%letter == 'Y'
@@ -948,10 +955,16 @@ contains
       state(now)%size = state(now)%size + count*box%length
       return
     end if
+    if (count > 0 .and. .not. state(now)%has_format .and. state(now)%status == 0) then
+      if (.not. unit(state(now)%u)%is_turned .and. is_contiguous_any(box)) then
+        call copy_bytes(count*box%length, box%address)
+        return
+      end if
+    end if
     index = 0
     address = box%address
     do i = 1, count
-      if (state(now)%status /= 0) return
+      if (state(now)%status /= 0 .and. i > 1) return
       call item(base, box%length, address)
       do k = 1, box%rank
         index(k) = index(k) + 1
@@ -966,7 +979,11 @@ contains
   recursive subroutine item(base, bytes, address)
     integer, intent(in) :: base
     integer(int64), intent(in) :: bytes, address
-    if (state(now)%status /= 0) return
+    if (state(now)%status == -1) call find_missing_procedure()
+    if (state(now)%status /= 0) then
+      state(now)%values = state(now)%values + 1
+      return
+    end if
     if (state(now)%operation == o_length) then
       state(now)%size = state(now)%size + bytes
       return
@@ -1051,9 +1068,10 @@ contains
     end if
     if (unit(u)%access == a_stream) then
       call start_line(u)
-      call read_exactly(u, bytes, has_ended)
+      call read_memory(u, address, bytes, has_ended)
       if (has_ended .and. last_error == is_folder) call set_error(is_folder, reason_of(is_folder))
       if (has_ended) call set_error(-1, 'End of file')
+      return
     end if
     if (state(now)%status /= 0) return
     if (unit(u)%position + bytes > unit(u)%length) then
@@ -1280,6 +1298,8 @@ contains
           if (.not. (has_value .or. state(now)%advances .or. unit(u)%has_line_end .or. unit(u)%length == 0) .and. &
               state(now)%operation == o_read) then
             call start_line(u)                       ! nothing is behind the last line, and nothing is wanted from there
+          else if (state(now)%is_one_text .and. .not. has_value .and. state(now)%operation == o_read) then
+            exit                                     ! as gfortran and flang
           else
             call end_line()
           end if
@@ -1488,6 +1508,15 @@ contains
     if (state(now)%operation == o_write) call write_field(edit, base, bytes, address)
     if (state(now)%operation == o_read) call read_field(edit, base, bytes, address)
   end subroutine edit_item
+
+  !> A value without a procedure for dt is the first error, also at the end of the file
+  subroutine find_missing_procedure()
+    if (.not. state(now)%has_format .or. state(now)%is_list .or. state(now)%records /= 1) return
+    if (state(now)%at /= state(now)%revert_to) return
+    if (index(large_text(adjustl(state(now)%format(state(now)%at:))), 'DT') /= 1) return
+    state(now)%status = 0
+    call set_error(5006, no_procedure)
+  end subroutine find_missing_procedure
 
   subroutine set_old_width(edit, bytes)              ! of DEC, as option -fdec-format-defaults of gfortran
     type(edit_record), intent(inout) :: edit
@@ -2378,6 +2407,7 @@ contains
     integer :: u
     u = state(now)%u
     if (state(now)%operation == o_length .or. .not. state(now)%is_started) return
+    if (state(now)%operation == o_read .and. state(now)%status == -1) call forget_end(u)
     if (state(now)%has_format .and. .not. state(now)%is_list) call find_edit(.false.)
     if (state(now)%is_child) then
       call finish_child()
@@ -2425,6 +2455,16 @@ contains
       call end_line()
     end if
   end subroutine end_items
+
+  !> Without a value and without going to the next record, nothing was read, so the end of the file does not matter
+  subroutine forget_end(u)
+    integer, intent(in) :: u
+    if (state(now)%values > 0 .or. state(now)%advances .or. state(now)%is_list .or. .not. state(now)%has_format) return
+    if (state(now)%is_internal .or. state(now)%is_child .or. index(state(now)%format, '/') > 0) return
+    state(now)%status = 0
+    deallocate (state(now)%message)
+    unit(u)%is_behind_end = .false.
+  end subroutine forget_end
 
   subroutine write_mark(u, bytes)
     integer, intent(in) :: u, bytes
@@ -2584,6 +2624,7 @@ contains
     unit(u)%has_zeros = state(now)%mode%has_zeros
     unit(u)%has_pad = state(now)%has_pad
     unit(u)%is_utf8 = state(now)%is_utf8
+    unit(u)%is_asynchronous = state(now)%is_asynchronous
     unit(u)%delimiter = state(now)%delimiter
     unit(u)%has_delimiter = state(now)%has_delimiter
   end subroutine set_modes
@@ -2688,7 +2729,7 @@ contains
 
   !> What the last statement found, asked behind finish
   function get_number(which) result(value)
-    use fortrt_system, only: file_size
+    use fortrt_system, only: file_size, size_of_name
     integer, intent(in) :: which
     integer(int64) :: value
     integer :: k, u
@@ -2706,7 +2747,7 @@ contains
         call flush_unit(u)
         if (unit(u)%file >= 0) value = file_size(unit(u)%file)
       else if (allocated(state(k)%file)) then
-        value = size_of_file(state(k)%file)
+        value = size_of_name(state(k)%file)
       end if
     case (s_exist)
       if (state(k)%exists) value = 1
@@ -2736,18 +2777,6 @@ contains
       if (u > 0) value = place_of(u) + 1
     end select
   end function get_number
-
-  function size_of_file(name) result(bytes)
-    use fortrt_system, only: open_file, close_file, file_size
-    character(len=*), intent(in) :: name
-    integer(int64) :: bytes
-    integer :: file
-    bytes = -1
-    call open_file(name, 0, file)
-    if (file < 0) return
-    bytes = file_size(file)
-    call close_file(file)
-  end function size_of_file
 
   subroutine get_text(which, text)
     use fortrt_system, only: file_size
@@ -2848,7 +2877,7 @@ contains
       text = 'DEFAULT'
       if (unit(u)%is_utf8) text = 'UTF-8'
     case (s_asynchronous)
-      text = 'NO'
+      call set_answer(unit(u)%is_asynchronous, text)
     end select
   end subroutine get_text
 

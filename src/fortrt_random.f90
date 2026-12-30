@@ -4,6 +4,7 @@ module fortrt_random
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: fortrt_box, stride, reach, copy_bytes
+  use fortrt_stop, only: fail
   use fortrt_clock, only: nanoseconds, real_time
   implicit none
   private
@@ -108,6 +109,8 @@ contains
     integer(int32), target :: word
     integer(int64) :: words(8)
     integer :: i
+    if (count([present(size), present(put), present(get)]) > 1) &
+      call fail('RANDOM_SEED should have at most one argument present.')
     if (present(size)) size = 8
     if (present(put)) then
       words = 0

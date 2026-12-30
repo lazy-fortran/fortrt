@@ -710,28 +710,36 @@ contains
     answer = .not. x == y
   end function ieee_quiet_ne_r8
 
+  ! The order of the numbers without an operation that reports a NaN: as integers, the negative ones downwards from 0
+  elemental function order(x) result(number)
+    real(real64), intent(in) :: x
+    integer(int64) :: number
+    number = transfer(x, number)
+    if (number < 0) number = -ibclr(number, 63)
+  end function order
+
   elemental function ieee_quiet_lt_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
-    answer = x < y
+    answer = x == x .and. y == y .and. order(x) < order(y)
   end function ieee_quiet_lt_r8
 
   elemental function ieee_quiet_le_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
-    answer = x <= y
+    answer = x == x .and. y == y .and. order(x) <= order(y)
   end function ieee_quiet_le_r8
 
   elemental function ieee_quiet_gt_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
-    answer = x > y
+    answer = x == x .and. y == y .and. order(x) > order(y)
   end function ieee_quiet_gt_r8
 
   elemental function ieee_quiet_ge_r8(x, y) result(answer)
     real(real64), intent(in) :: x, y
     logical :: answer
-    answer = x >= y
+    answer = x == x .and. y == y .and. order(x) >= order(y)
   end function ieee_quiet_ge_r8
 
   function ieee_signaling_eq_r8(x, y) result(answer)

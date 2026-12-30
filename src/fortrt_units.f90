@@ -4,10 +4,12 @@
 module fortrt_units
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_system, only: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, &
-                           last_error, for_reading, for_writing, for_both, make_new, make_missing
+                           last_error, read_memory_of, for_reading, for_writing, for_both, make_new, make_missing
+  use fortrt_boxes, only: address_of, fortrt_copy_memory
   implicit none
   private
   public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
+  public :: read_memory
   public :: read_line, read_block, read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
             back_one_line, &
             back_one_block, end_here, clear_unit
@@ -39,6 +41,7 @@ module fortrt_units
     character(len=1) :: delimiter = ' '
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
+    logical :: is_asynchronous = .false.
     logical :: is_turned = .false.                   !! the highest byte of a number without a format comes first
     character(len=1) :: rounding = ' ', sign = ' '   !! sign: P, S, D as given, blank if not
     integer(int64) :: record_bytes = 0
@@ -123,6 +126,7 @@ contains
     unit(u)%delimiter = ' '
     unit(u)%has_delimiter = .false.
     unit(u)%is_utf8 = .false.
+    unit(u)%is_asynchronous = .false.
     unit(u)%is_turned = .false.
     unit(u)%rounding = ' '
     unit(u)%record_bytes = 0
@@ -273,6 +277,16 @@ contains
       return
     end if
     done = 0
+    if (len(text) >= room) then
+      call flush_unit(u)
+      unit(u)%start = place_of(u)
+      unit(u)%used = 0
+      unit(u)%at = 0
+      call set_place(unit(u)%file, unit(u)%start)
+      call write_file(unit(u)%file, text)
+      unit(u)%start = unit(u)%start + len(text)
+      return
+    end if
     do while (done < len(text))
       if (unit(u)%at == room) then
         call flush_unit(u)
@@ -367,20 +381,48 @@ contains
     integer, intent(in) :: u
     integer(int64), intent(in) :: count
     logical, intent(out) :: has_ended
-    integer(int64) :: i
-    integer :: byte
-    has_ended = .false.
+    integer(int64) :: before
     call need(u, int(unit(u)%length + count))
-    do i = 1, count
-      call next_byte(u, byte)
-      if (byte < 0) then
-        has_ended = .true.
-        return
-      end if
-      unit(u)%length = unit(u)%length + 1
-      unit(u)%line(unit(u)%length:unit(u)%length) = achar(byte)
-    end do
+    before = place_of(u)
+    call read_memory(u, address_of(unit(u)%line) + unit(u)%length, count, has_ended)
+    if (unit(u)%file >= 0) unit(u)%length = unit(u)%length + int(place_of(u) - before)
+    if (unit(u)%file < 0 .and. .not. has_ended) unit(u)%length = unit(u)%length + int(count)
   end subroutine read_exactly
+
+  !> Large parts go into the memory at once, small ones through the buffer
+  subroutine read_memory(u, address, count, has_ended)
+    integer, intent(in) :: u
+    integer(int64), intent(in) :: address, count
+    logical, intent(out) :: has_ended
+    integer(int64) :: done, part
+    integer :: byte
+    character(len=1), target :: letter
+    done = 0
+    has_ended = .false.
+    do while (done < count)
+      part = min(count - done, int(unit(u)%used - unit(u)%at, int64))
+      if (part > 0) then
+        call fortrt_copy_memory(address + done, address_of(unit(u)%buffer) + unit(u)%at, part)
+        unit(u)%at = unit(u)%at + int(part)
+      else if (unit(u)%file >= 0 .and. count - done >= room) then
+        call flush_unit(u)
+        call set_place(unit(u)%file, place_of(u))
+        call read_memory_of(unit(u)%file, address + done, count - done, part)
+        unit(u)%start = place_of(u) + part
+        unit(u)%used = 0
+        unit(u)%at = 0
+        has_ended = part == 0
+      else
+        call next_byte(u, byte)
+        has_ended = byte < 0
+        letter = achar(max(byte, 0))
+        part = 1
+        if (.not. has_ended) call fortrt_copy_memory(address + done, address_of(letter), part)
+      end if
+      if (has_ended) return
+      done = done + part
+    end do
+  end subroutine read_memory
 
   subroutine write_line(u, is_ended)                 ! what the line has now
     integer, intent(in) :: u

@@ -5,7 +5,7 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words
+            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -51,6 +51,21 @@ contains
     count = 0
     last_error = not_supported
   end subroutine read_file
+
+  subroutine read_memory_of(file, address, bytes, count)
+    integer, intent(in) :: file
+    integer(int64), intent(in) :: address, bytes
+    integer(int64), intent(out) :: count
+    count = 0
+    last_error = not_supported
+  end subroutine read_memory_of
+
+  function size_of_name(name) result(bytes)
+    character(len=*), intent(in) :: name
+    integer(int64) :: bytes
+    bytes = -1
+    last_error = not_supported
+  end function size_of_name
 
   subroutine write_file(file, text)
     integer, intent(in) :: file
