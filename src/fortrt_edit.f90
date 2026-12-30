@@ -585,11 +585,18 @@ contains
       if (text(i:i) == 'E') text(i:i) = 'D'
     end if
     if (n < 0) then
-      n = max(edit%width, 1)
+      n = edit%width
+      if (n <= 0) n = count + 1
       call fill(text, n)
       return
     end if
-    if (before <= 0 .and. mode%zero == ' ' .and. edit%width > 0 .and. n == edit%width + 1) then   ! without the zero in front of the point
+    wanted = edit%width
+    if (wanted <= 0) then                            ! what gfortran takes for a width of 0
+      wanted = 42
+      if (x%kind == 4) wanted = 16
+      if (x%kind == 8) wanted = 25
+    end if
+    if (before <= 0 .and. mode%zero == ' ' .and. n > wanted) then              ! without the zero in front of the point
       do i = sign + 1, n - 1
         text(i:i) = text(i + 1:i + 1)
       end do

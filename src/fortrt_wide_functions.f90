@@ -11,7 +11,7 @@ module fortrt_wide_functions
             gamma_r16, log_gamma_r16, erf_r16, erfc_r16, power_i16_i8, power_u16_u16, power_u8_u16, &
             mod_r16, modulo_r16, modulo_i16, dim_r16, dim_i16, aint_r16, anint_r16, nint_r16, floor_r16, ceiling_r16, &
             exponent_r16, fraction_r16, scale_r16, set_exponent_r16, spacing_r16, spacing_r10, rrspacing_r16, rrspacing_r10, &
-            nearest_r16, nearest_r10, isnan_r16, random_number_r16, random_number_r10
+            nearest_r16, nearest_r10, isnan_r16
   public :: sind_r16, cosd_r16, tand_r16, cotand_r16, sinpi_r16, cospi_r16, tanpi_r16, asind_r16, acosd_r16, atand_r16, &
             atan2d_r16, asinpi_r16, acospi_r16, atanpi_r16, atan2pi_r16, erfc_scaled_r16, bessel_j0_r16, bessel_j1_r16, &
             bessel_y0_r16, bessel_y1_r16, bessel_jn_r16, bessel_yn_r16
@@ -374,22 +374,6 @@ contains
     r = 0
     if (a > b) r = a - b
   end function dim_i16
-
-  subroutine random_number_r16(x)
-    real(r16), intent(out) :: x
-    real(real64) :: parts(3)
-    call random_number(parts)
-    x = parts(1) + (parts(2) + parts(3)*2.0_r16**(-53))*2.0_r16**(-53)
-    if (x >= 1) x = parts(1)
-  end subroutine random_number_r16
-
-  subroutine random_number_r10(x)
-    real(r10), intent(out) :: x
-    real(real64) :: parts(2)
-    call random_number(parts)
-    x = real(parts(1) + parts(2)*2.0_r16**(-53), r10)
-    if (x >= 1) x = parts(1)
-  end subroutine random_number_r10
 
   ! ------ Powers, exp and log
 
