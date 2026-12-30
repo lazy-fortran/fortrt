@@ -1,7 +1,7 @@
 !> The procedures of the modules ieee_exceptions and ieee_arithmetic (Fortran 2023, 17).
 module fortrt_ieee
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
-  use fortrt_model, only: exponent_r8, scale_r8, selected_real_kind_any
+  use fortrt_model, only: exponent_r8, scale_r8, selected_real_kind_any, selected_real_kind_without_10
   use fortrt_pairs, only: pair, exact_sum, exact_product
   use fortrt_boxes, only: fortrt_box
   implicit none
@@ -38,7 +38,8 @@ module fortrt_ieee
   public :: signal_invalid, class_of                 ! for fortrt_wide_ieee
   public :: ieee_support_datatype_any, ieee_support_denormal_any, ieee_support_divide_any, ieee_support_inf_any, &
             ieee_support_io_any, ieee_support_nan_any, ieee_support_sqrt_any, ieee_support_standard_any, &
-            ieee_support_subnormal_any, ieee_support_underflow_control_any, ieee_selected_real_kind_any
+            ieee_support_subnormal_any, ieee_support_underflow_control_any, ieee_selected_real_kind_any, &
+            ieee_selected_real_kind_without_10
 
   ! Positions of the flags in the state. The numbers of the choices are their places in the table of the front end
   integer, parameter :: flag_bit(5) = [0, 3, 2, 4, 5]            ! invalid, overflow, divide by zero, underflow, inexact
@@ -57,6 +58,12 @@ contains
     integer :: kind
     kind = selected_real_kind_any(p, r, radix)
   end function ieee_selected_real_kind_any
+
+  pure function ieee_selected_real_kind_without_10(p, r, radix) result(kind)
+    integer, intent(in), optional :: p, r, radix
+    integer :: kind
+    kind = selected_real_kind_without_10(p, r, radix)
+  end function ieee_selected_real_kind_without_10
 
   function state() result(bits)
     integer(int64) :: bits
