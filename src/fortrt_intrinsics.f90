@@ -6,7 +6,7 @@ module fortrt_intrinsics
   private
   public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, power_u8_u8, &
             aint_r8, anint_r8, nint_r8, dim_i8, dim_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
-            adjustl_t, adjustr_t, repeat_t, scan_t, verify_t, index_t
+            adjustl_t, adjustr_t, repeat_t, f_c_string_t, scan_t, verify_t, index_t
 
 contains
 
@@ -137,6 +137,18 @@ contains
       text(i*n + 1:(i + 1)*n) = string
     end do
   end function repeat_t
+
+  pure function f_c_string_t(string, asis) result(text)
+    character(len=*), intent(in) :: string
+    logical, intent(in), optional :: asis
+    character(len=:), allocatable :: text
+    integer :: n
+    n = len_trim(string)
+    if (present(asis)) then
+      if (asis) n = len(string)
+    end if
+    text = string(1:n)//achar(0)
+  end function f_c_string_t
 
   pure function scan_t(string, set, back) result(place)
     character(len=*), intent(in) :: string, set

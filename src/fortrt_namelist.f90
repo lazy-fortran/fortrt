@@ -10,9 +10,10 @@ module fortrt_namelist
                                  join_next_line
   implicit none
   private
-  public :: add_part, transfer_group
+  public :: add_part, transfer_group, next_object
 
   integer, parameter :: b_derived = 6, b_parent = 7 ! b_parent: its components belong to the type that contains it, too
+  integer, parameter :: b_defined = 1000            ! and more: a procedure of the program reads or writes each element
   integer, parameter :: rank_limit = 15
 
   type :: part_record
@@ -32,6 +33,16 @@ module fortrt_namelist
     integer(int64) :: first(rank_limit) = 0, extent(rank_limit) = 1, stride(rank_limit) = 0
     logical :: is_element = .false.                  ! the values begin at one element
   end type place_record
+
+  ! next_object goes back to the program for each such element. For output the walk through the parts then begins again and
+  ! writes nothing until it is behind that element. For input the place in front of = is kept
+  logical :: is_open = .false., is_silent = .false.
+  integer :: top = 0, met = 0, done = 0              ! elements of the variable top, found in this walk, and written before it
+  integer :: found = 0                               ! part of the element that is given to the program, 0: none
+  integer(int64) :: found_address = 0
+  type(place_record) :: pending
+  integer(int64) :: pending_index(rank_limit), pending_address
+  logical :: is_pending = .false.
 
 contains
 
@@ -72,25 +83,57 @@ contains
     parts(count)%offset = box%address - parts(p)%address
   end subroutine add_part
 
-  subroutine transfer_group(name)
+  subroutine transfer_group(name)                    ! without such elements
     character(len=*), intent(in) :: name
-    integer :: p
+    integer(int64) :: number, address
+    number = next_object(name, address)
+  end subroutine transfer_group
+
+  !> 0: all is done. Otherwise the number behind b_defined and 1 more, for the element at the address
+  function next_object(name, address) result(number)
+    character(len=*), intent(in) :: name
+    integer(int64), intent(out) :: address
+    integer(int64) :: number
+    number = 0
+    address = 0
+    found = 0
     if (state(now)%status == 0) then
-      if (state(now)%operation == o_write) then
-        if (state(now)%delimiter == ' ' .and. .not. state(now)%has_delimiter) state(now)%delimiter = '"'
-        if (state(now)%is_internal) call put(' ')
-        call put('&'//large_text(name))
-        do p = 1, count
-          if (parts(p)%level == 1) call write_part(p, parts(p)%address, '')
-        end do
-        call break_line()
-        call put(' /')
-      else
-        call read_group(large_text(name))
-      end if
+      if (state(now)%operation == o_write) call write_group(name)
+      if (state(now)%operation /= o_write) call read_group(large_text(name))
+    end if
+    if (found > 0 .and. state(now)%status == 0) then
+      number = parts(found)%base - b_defined + 1
+      address = found_address
+      return
     end if
     count = 0
-  end subroutine transfer_group
+    is_open = .false.
+    is_pending = .false.
+  end function next_object
+
+  subroutine write_group(name)
+    character(len=*), intent(in) :: name
+    if (.not. is_open) then
+      if (state(now)%delimiter == ' ' .and. .not. state(now)%has_delimiter) state(now)%delimiter = '"'
+      if (state(now)%is_internal) call put(' ')
+      call put('&'//large_text(name))
+      top = 1
+      done = 0
+      is_open = .true.
+    end if
+    do while (top <= count)
+      if (parts(top)%level == 1) then
+        met = 0
+        is_silent = done > 0
+        call write_part(top, parts(top)%address, '')
+        if (found > 0) return
+      end if
+      top = top + 1
+      done = 0
+    end do
+    call break_line()
+    call put(' /')
+  end subroutine write_group
 
   !> The next element in the order of the elements. has_ended: that was the last one
   subroutine advance(rank, extents, strides, index, address, has_ended)
@@ -129,15 +172,30 @@ contains
       call write_values(p, address, prefix//parts(p)%name)
       return
     end if
+    if (parts(p)%base > b_defined .and. .not. is_silent) then
+      call break_line()
+      call put(' '//prefix//parts(p)%name//'=')
+    end if
     if (any(parts(p)%extent(1:parts(p)%rank) == 0)) return
     index = 0
     at = address
     has_ended = .false.
     do while (.not. has_ended)
+      if (parts(p)%base > b_defined) then
+        met = met + 1
+        if (met == done) is_silent = .false.
+        if (met > done) then
+          done = met
+          found = p
+          found_address = at
+          return
+        end if
+      end if
       do q = p + 1, count
         if (parts(q)%level <= parts(p)%level) exit
         if (parts(q)%level == parts(p)%level + 1) &
           call write_part(q, at + parts(q)%offset, prefix//parts(p)%name//subscripts(p, index)//'%')
+        if (found > 0) return
       end do
       call advance(parts(p)%rank, parts(p)%extent, parts(p)%stride, index, at, has_ended)
     end do
@@ -167,6 +225,7 @@ contains
     character(len=1) :: separator
     integer :: n, in_line
     logical :: has_ended, is_same
+    if (is_silent) return
     call break_line()
     call put(' '//name//'=')
     if (any(parts(p)%extent(1:parts(p)%rank) == 0)) return
@@ -227,9 +286,15 @@ contains
 
   subroutine read_group(name)
     character(len=*), intent(in) :: name
-    character(len=:), allocatable :: name_behind
-    character(len=1) :: letter
-    character(len=1) :: before
+    if (.not. is_open) call find_group(name)
+    is_open = .true.
+    if (is_pending) call read_pending()
+    if (state(now)%status == 0 .and. found == 0) call read_objects()
+  end subroutine read_group
+
+  subroutine find_group(name)
+    character(len=*), intent(in) :: name
+    character(len=1) :: letter, before
     logical :: is_found
     is_found = .false.
     before = ' '
@@ -249,6 +314,11 @@ contains
       before = letter
       if (state(now)%status /= 0) return
     end do
+  end subroutine find_group
+
+  subroutine read_objects()
+    character(len=:), allocatable :: name_behind
+    character(len=1) :: letter
     do
       call skip_to_value()
       if (state(now)%status /= 0) return
@@ -265,9 +335,9 @@ contains
       else
         call read_object()
       end if
-      if (state(now)%status /= 0) return
+      if (state(now)%status /= 0 .or. found > 0) return
     end do
-  end subroutine read_group
+  end subroutine read_objects
 
   subroutine skip_group()                            ! another one, behind its name: until / or &
     character(len=1) :: letter, quote
@@ -390,9 +460,34 @@ contains
     state(now)%value_repeats = 0
     state(now)%has_comma = .false.
     has_ended = .false.
+    if (parts(place%part)%base > b_defined) then
+      if (any(place%extent(1:place%rank) == 0)) return
+      pending = place
+      pending_index = place%first
+      pending_address = place%address + sum(place%first*place%stride)
+      is_pending = .true.
+      call give_pending()
+      return
+    end if
     call read_place(place, has_ended)
     if (state(now)%status == 0 .and. state(now)%value_repeats > 0) call set_error(5010, 'more values than elements')
   end subroutine read_object
+
+  subroutine give_pending()                          ! to the program, unless the values have ended
+    is_pending = .not. is_at_end()
+    if (.not. is_pending) return
+    state(now)%values = state(now)%values + 1
+    state(now)%has_comma = .false.
+    found = pending%part
+    found_address = pending_address
+  end subroutine give_pending
+
+  subroutine read_pending()                          ! the next element
+    logical :: is_last
+    call advance(pending%rank, pending%extent, pending%stride, pending_index, pending_address, is_last)
+    is_pending = .not. is_last
+    if (is_pending) call give_pending()
+  end subroutine read_pending
 
   subroutine enter_component(inner, name, place)     ! name: for a message
     integer, intent(in) :: inner
@@ -551,6 +646,8 @@ contains
         if (has_ended .or. state(now)%status /= 0) return
         state(now)%values = state(now)%values + 1
         call read_list_item(parts(p)%base, place%bytes, at)
+      else if (parts(p)%base > b_defined) then
+        call set_error(5010, 'values for a whole object with input by a procedure')
       else
         do q = p + 1, count
           if (parts(q)%level <= parts(p)%level) exit
