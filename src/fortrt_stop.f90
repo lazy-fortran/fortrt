@@ -4,7 +4,7 @@ module fortrt_stop
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: fail, fail_check, end_text, announce_text, announce_number
+  public :: fail, warn, fail_check, end_text, announce_text, announce_number
 
   interface
     subroutine put_error_byte(byte)
@@ -104,6 +104,12 @@ contains
       digits(first:first) = '-'
     end if
   end subroutine write_digits
+
+  subroutine warn(text)                              ! the program goes on
+    character(len=*), intent(in) :: text
+    call put_text('Fortran runtime warning: '//text)
+    call put_error_byte(10)
+  end subroutine warn
 
   subroutine put_text(text)
     character(len=*), intent(in) :: text
