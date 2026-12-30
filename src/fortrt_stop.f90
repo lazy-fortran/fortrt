@@ -4,7 +4,7 @@ module fortrt_stop
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: fail, warn, fail_check, end_text, announce_text, announce_number
+  public :: fail, warn, fail_check, end_text, announce_text, announce_number, write_digits
 
   interface
     subroutine put_error_byte(byte)

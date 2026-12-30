@@ -6,7 +6,7 @@ module fortrt_gnu
   use fortrt_boxes, only: fortrt_box, stride, address_of, copy_bytes, fortrt_take_memory, fortrt_give_memory, &
                           fortrt_copy_memory
   use fortrt_system, only: call_system, last_error, file_size
-  use fortrt_stop, only: end_text
+  use fortrt_stop, only: end_text, write_digits
   use fortrt_units, only: unit, find_unit, finish_all, flush_all, flush_unit, place_of, move_to, start_line, read_exactly, &
                           write_text
   use fortrt_clock, only: nanoseconds, real_time, split_time, find_offset, fill_numbers
@@ -25,7 +25,7 @@ module fortrt_gnu
   public :: etime_any, call_etime_any, dtime_any, call_dtime_any, second_any, call_second_any, secnds_any, mclock_any, &
             mclock8_any, time_any, time8_any, ctime_any, call_ctime_any, fdate_any, call_fdate_any, gmtime_any, ltime_any, &
             idate_any, itime_any
-  public :: malloc_any, free_any
+  public :: malloc_any, free_any, pause_text, pause_number
   public :: irand_any, rand_any, ran_any, srand_any, cotan_r8, cotan_c8, cotand_r8
 
   integer(int64), parameter :: s_stat = 4, s_fstat = 5, s_lstat = 6, s_control = 16, s_access = 21, s_sleep = 35, s_process = 39, &
@@ -575,6 +575,37 @@ contains
     time = [max(seconds, 0_int64), 0_int64]
     call call_system(s_sleep, transfer(c_loc(time), 0_int64), 0_int64, 0_int64, result)
   end subroutine sleep_any
+
+  ! ------ PAUSE
+
+  subroutine pause_text(text)                        ! as the library of gfortran writes and reads it
+    character(len=*), intent(in) :: text
+    character(len=3) :: answer
+    integer(int64) :: status
+    integer :: i
+    call end_text('PAUSE '//text)
+    call end_text('To resume execution, type go.  Other input will terminate the job.')
+    answer = ' '
+    do i = 1, len(answer)
+      status = fget_any(answer(i:i))
+      if (status /= 0) exit
+      if (answer(i:i) == achar(10)) exit
+    end do
+    if (answer == 'go'//achar(10)) then
+      call end_text('RESUMED')
+      return
+    end if
+    call finish_all()
+    stop 0, quiet=.true.
+  end subroutine pause_text
+
+  subroutine pause_number(number)
+    integer(int64), value :: number
+    character(len=20) :: digits
+    integer :: first
+    call write_digits(number, digits, first)
+    call pause_text(digits(first:20))
+  end subroutine pause_number
 
   ! The program ends with stop, because only that writes what waits for standard output
   subroutine exit_any(status)
