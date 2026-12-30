@@ -117,5 +117,5 @@ Each part first works and is then made fast.
 7. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
    [fortsym](https://github.com/lazy-fortran/fortsym), where a measurement shows a gain: search in texts, groups of digits, `matmul`, sums.
 8. GPUs, step G3 of [fortback](https://github.com/lazy-fortran/fortback/blob/main/PLAN.md#graphics-processors): list devices, place and copy memory, start a kernel, wait. One module above the library of
-   [fortgpu](https://github.com/lazy-fortran/fortgpu), which submits to its service on FortOS and to the driver of the system on Linux. `do concurrent`, OpenMP `target` and `fortrt_openacc` call the same operations.
+   the GPU driver, which is a service on FortOS and the driver of the system on Linux. `do concurrent`, OpenMP `target` and `fortrt_openacc` call the same operations.
    Done when a program that adds two arrays runs unchanged on both.
