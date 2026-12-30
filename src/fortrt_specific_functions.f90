@@ -12,6 +12,9 @@ module fortrt_specific_functions
             specific_amod, specific_atan2, specific_dim, specific_sign, specific_dmod, specific_datan2, specific_ddim, &
             specific_dsign, specific_dprod, specific_iabs, specific_mod, specific_idim, specific_isign, specific_nint, &
             specific_idnint, specific_len, specific_index
+  public :: specific_acosh, specific_dacosh, specific_asinh, specific_dasinh, specific_atanh, specific_datanh, &
+            specific_dimag, specific_dconjg, specific_zcos, specific_zexp, specific_zlog, specific_zsin, specific_zsqrt, &
+            specific_cdcos, specific_cdexp, specific_cdlog, specific_cdsin, specific_cdsqrt, specific_zabs, specific_cdabs
 
 contains
 
@@ -356,5 +359,125 @@ contains
     integer :: y
     y = index(a, b)
   end function specific_index
+
+  elemental function specific_acosh(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = acosh(x)
+  end function specific_acosh
+
+  elemental function specific_dacosh(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = acosh(x)
+  end function specific_dacosh
+
+  elemental function specific_asinh(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = asinh(x)
+  end function specific_asinh
+
+  elemental function specific_dasinh(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = asinh(x)
+  end function specific_dasinh
+
+  elemental function specific_atanh(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = atanh(x)
+  end function specific_atanh
+
+  elemental function specific_datanh(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = atanh(x)
+  end function specific_datanh
+
+  elemental function specific_dimag(x) result(y)
+    complex(real64), intent(in) :: x
+    real(real64) :: y
+    y = aimag(x)
+  end function specific_dimag
+
+  elemental function specific_dconjg(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = conjg(x)
+  end function specific_dconjg
+
+  elemental function specific_zcos(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = cos(x)
+  end function specific_zcos
+
+  elemental function specific_zexp(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = exp(x)
+  end function specific_zexp
+
+  elemental function specific_zlog(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = log(x)
+  end function specific_zlog
+
+  elemental function specific_zsin(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = sin(x)
+  end function specific_zsin
+
+  elemental function specific_zsqrt(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = sqrt(x)
+  end function specific_zsqrt
+
+  elemental function specific_cdcos(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = cos(x)
+  end function specific_cdcos
+
+  elemental function specific_cdexp(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = exp(x)
+  end function specific_cdexp
+
+  elemental function specific_cdlog(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = log(x)
+  end function specific_cdlog
+
+  elemental function specific_cdsin(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = sin(x)
+  end function specific_cdsin
+
+  elemental function specific_cdsqrt(x) result(y)
+    complex(real64), intent(in) :: x
+    complex(real64) :: y
+    y = sqrt(x)
+  end function specific_cdsqrt
+
+  elemental function specific_zabs(x) result(y)
+    complex(real64), intent(in) :: x
+    real(real64) :: y
+    y = abs(x)
+  end function specific_zabs
+
+  elemental function specific_cdabs(x) result(y)
+    complex(real64), intent(in) :: x
+    real(real64) :: y
+    y = abs(x)
+  end function specific_cdabs
 
 end module fortrt_specific_functions
