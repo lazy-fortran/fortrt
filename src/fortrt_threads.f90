@@ -188,6 +188,7 @@ contains
       call wait_while(t%work, seen)
       seen = t%work
       call run_region(t)
+      call keep_order()
       t%is_busy = .false.
     end do
   end subroutine work
@@ -272,6 +273,7 @@ contains
       other%shares = 0
       other%set = own%set
       other%loop => null()
+      call keep_order()
       other%work = other%work + 1
       call wake(other%work)
     end do
@@ -282,6 +284,7 @@ contains
         call yield()
       end do
     end do
+    call keep_order()
     call lock_word(pool_word)
     team%next_free => free_team
     free_team => team
@@ -464,12 +467,21 @@ contains
     integer(int64) :: result
     integer :: i
     do i = 1, 500
-      if (word /= value) return
+      if (word /= value) exit
     end do
     do while (word == value)                         ! the system looks at it again before the thread sleeps
       call fortrt_system_call(c_futex, address_of_word(word), 128_int64, int(value, int64), 0_int64, 0_int64, 0_int64, result)
     end do
+    call keep_order()
   end subroutine wait_while
+
+  !> Other threads see what this one stored before in front of what it stores behind this, and it sees what they stored in front of
+  !> what it has read. x86-64 keeps this order by itself, ARM64 only with such an operation
+  subroutine keep_order()
+    integer(int64) :: place, before
+    place = 0
+    call fortrt_add_to(address_of_long(place), 0_int64, before)
+  end subroutine keep_order
 
   subroutine wake(word)                              !! all that wait for it
     integer(int32), intent(in), target :: word
@@ -554,6 +566,7 @@ contains
     call add_one(team%arrived, before)
     if (before == team%count - 1) then
       team%arrived = 0
+      call keep_order()
       team%round = round + 1
       call wake(team%round)
     else
@@ -579,6 +592,7 @@ contains
           share%next = 0
           share%ordered = 0
           share%posts = 0
+          call keep_order()
           share%state = 2
           exit
         end if
@@ -586,6 +600,7 @@ contains
         call yield()
       end if
     end do
+    call keep_order()
     t%shares = t%shares + 1
   end subroutine open_share
 
@@ -597,6 +612,7 @@ contains
     if (before /= t%team%count - 1) return
     if (allocated(share%is_done)) deallocate (share%is_done)
     share%number = -1
+    call keep_order()
     share%state = 0
   end subroutine leave_share
 
@@ -794,9 +810,11 @@ contains
     integer(int32) :: posts
     do
       posts = t%loop%posts
-      if (t%loop%ordered == t%iteration) return
+      call keep_order()
+      if (t%loop%ordered == t%iteration) exit
       call wait_while(t%loop%posts, posts)
     end do
+    call keep_order()
   end subroutine wait_for_turn
 
   subroutine end_ordered()
@@ -809,6 +827,7 @@ contains
     type(thread_record), pointer, intent(in) :: t
     integer(int32) :: before
     t%has_passed = .true.
+    call keep_order()
     t%loop%ordered = t%iteration + 1
     call add_one(t%loop%posts, before)
     call wake(t%loop%posts)
@@ -837,6 +856,7 @@ contains
     integer(int32) :: before
     if (.not. allocated(t%loop%is_done)) return
     if (t%loop%is_done(t%iteration) /= 0) return
+    call keep_order()
     t%loop%is_done(t%iteration) = 1_int8
     call add_one(t%loop%posts, before)
     call wake(t%loop%posts)
@@ -851,9 +871,11 @@ contains
     if (.not. allocated(t%loop%is_done) .or. iteration < 0 .or. iteration >= t%iteration) return
     do
       posts = t%loop%posts
-      if (t%loop%is_done(iteration) /= 0) return
+      call keep_order()
+      if (t%loop%is_done(iteration) /= 0) exit
       call wait_while(t%loop%posts, posts)
     end do
+    call keep_order()
   end subroutine wait_for
 
   ! ------ single and copyprivate
