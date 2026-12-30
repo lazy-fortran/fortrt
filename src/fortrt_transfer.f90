@@ -1214,30 +1214,36 @@ contains
     call set_error(5006, message//achar(10)//state(now)%format//achar(10)//repeat(' ', max(at - 1, 0))//'^')
   end subroutine set_format_error
 
-  function here() result(letter)                     ! the present character of the format, without blanks in front of it
-    character(len=1) :: letter
-    letter = achar(0)
-    do while (state(now)%at < len(state(now)%format))
-      if (state(now)%format(state(now)%at:state(now)%at) /= ' ') exit
-      state(now)%at = state(now)%at + 1
+  !> The code of the present character of the format as a capital letter, behind all blanks. 0: the format has ended
+  function here() result(code)
+    integer :: code, at, length
+    at = state(now)%at
+    length = len(state(now)%format)
+    code = 0
+    do while (at <= length)
+      code = iachar(state(now)%format(at:at))
+      if (code /= 32) exit
+      code = 0
+      at = at + 1
     end do
-    if (state(now)%at <= len(state(now)%format)) letter = large(state(now)%format(state(now)%at:state(now)%at))
+    state(now)%at = at
+    if (code >= 97 .and. code <= 122) code = code - 32
   end function here
 
-  subroutine skip_blanks()
-    do while (here() == ' ')
-      state(now)%at = state(now)%at + 1
-    end do
+  subroutine skip_blanks()                           ! before the present place is kept
+    integer :: code
+    code = here()
   end subroutine skip_blanks
 
   subroutine read_count(value)                       ! -1: no number
     integer, intent(out) :: value
+    integer :: code
     value = -1
-    call skip_blanks()
-    do while (here() >= '0' .and. here() <= '9')
-      value = 10*max(value, 0) + iachar(here()) - iachar('0')
+    code = here()
+    do while (code >= 48 .and. code <= 57)
+      value = 10*max(value, 0) + code - 48
       state(now)%at = state(now)%at + 1
-      call skip_blanks()
+      code = here()
     end do
   end subroutine read_count
 
@@ -1254,19 +1260,16 @@ contains
         if (has_value) state(now)%repeats = state(now)%repeats - 1
         return
       end if
-      call skip_blanks()
-      letter = here()
+      letter = achar(here())
       is_negative = letter == '-'
       if (letter == '+' .or. letter == '-') state(now)%at = state(now)%at + 1
       call read_count(count)
       if (is_negative) count = -count
-      call skip_blanks()
-      letter = here()
+      letter = achar(here())
       state(now)%at = state(now)%at + 1
       select case (letter)
       case (',')
       case ('*')                                     ! *( ... )
-        call skip_blanks()
         call open_group(huge(1_int64))
         state(now)%at = state(now)%at + 1
       case ('(')
@@ -1313,7 +1316,7 @@ contains
       case ('P')
         state(now)%mode%scale = count
       case ('T')
-        letter = here()
+        letter = achar(here())
         if (letter == 'L' .or. letter == 'R') state(now)%at = state(now)%at + 1
         call read_count(value)
         if (letter == 'L') value = max(unit(u)%position - value, state(now)%left)
@@ -1321,41 +1324,41 @@ contains
         if (letter /= 'L' .and. letter /= 'R') value = state(now)%left + value - 1
         unit(u)%position = value
       case ('S')
-        state(now)%mode%has_plus = here() == 'P'
-        if (here() == 'P' .or. here() == 'S') state(now)%at = state(now)%at + 1
+        state(now)%mode%has_plus = here() == iachar('P')
+        if (here() == iachar('P') .or. here() == iachar('S')) state(now)%at = state(now)%at + 1
       case ('R')                                     ! RU, RD, RZ, RN, RC, RP
-        state(now)%mode%rounding = here()
+        state(now)%mode%rounding = achar(here())
         state(now)%at = state(now)%at + 1
       case ('L')
-        if (here() == 'Z' .or. here() == 'P') then   ! LZ, LZP, LZS
+        if (here() == iachar('Z') .or. here() == iachar('P')) then   ! LZ, LZP, LZS
           state(now)%at = state(now)%at + 1
           state(now)%mode%zero = ' '
-          if (here() == 'P' .or. here() == 'S') then
-            state(now)%mode%zero = here()
+          if (here() == iachar('P') .or. here() == iachar('S')) then
+            state(now)%mode%zero = achar(here())
             state(now)%at = state(now)%at + 1
           end if
         else
           call read_edit(letter, max(count, 1))
         end if
       case ('B')
-        if (here() == 'N' .or. here() == 'Z') then
-          state(now)%mode%has_zeros = here() == 'Z'
+        if (here() == iachar('N') .or. here() == iachar('Z')) then
+          state(now)%mode%has_zeros = here() == iachar('Z')
           state(now)%at = state(now)%at + 1
         else
           call read_edit(letter, max(count, 1))
         end if
       case ('D')
-        if (here() == 'C' .or. here() == 'P') then
-          state(now)%mode%has_comma = here() == 'C'
+        if (here() == iachar('C') .or. here() == iachar('P')) then
+          state(now)%mode%has_comma = here() == iachar('C')
           state(now)%at = state(now)%at + 1
-        else if (here() == 'T') then                 ! dt'text'(1, 2)
+        else if (here() == iachar('T')) then               ! dt'text'(1, 2)
           call skip_defined(max(count, 1))
         else
           call read_edit(letter, max(count, 1))
         end if
       case ('E')
-        if (here() == 'N' .or. here() == 'S' .or. here() == 'X') then
-          letter = here()
+        if (here() == iachar('N') .or. here() == iachar('S') .or. here() == iachar('X')) then
+          letter = achar(here())
           state(now)%at = state(now)%at + 1
         end if
         call read_edit(letter, max(count, 1))
@@ -1379,7 +1382,7 @@ contains
     end if
     state(now)%depth = state(now)%depth + 1
     state(now)%group(state(now)%depth)%start = state(now)%at
-    if (here() == '(') state(now)%group(state(now)%depth)%start = state(now)%at + 1
+    if (here() == iachar('(')) state(now)%group(state(now)%depth)%start = state(now)%at + 1
     state(now)%group(state(now)%depth)%rest = times
     if (state(now)%depth == 1) then
       state(now)%revert_to = state(now)%group(1)%start
@@ -1424,20 +1427,19 @@ contains
     state(now)%edit = edit_record('Y', -1, state(now)%at, -1)
     state(now)%repeats = count
     state(now)%found_edit = .true.
-    quote = here()
+    quote = achar(here())
     if (quote == '''' .or. quote == '"') then
       do                                             ! a doubled quote begins the next part
         state(now)%at = state(now)%at + 1
-        letter = here()
+        letter = achar(here())
         if (letter == achar(0)) return
         if (letter /= quote) cycle
         state(now)%at = state(now)%at + 1
-        if (here() /= quote) exit
+        if (here() /= iachar(quote)) exit
       end do
-      call skip_blanks()
     end if
-    if (here() /= '(') return
-    do while (here() /= ')' .and. here() /= achar(0))
+    if (here() /= iachar('(')) return
+    do while (here() /= iachar(')') .and. here() /= 0)
       state(now)%at = state(now)%at + 1
     end do
     state(now)%at = state(now)%at + 1
@@ -1452,10 +1454,10 @@ contains
     call skip_blanks()
     state(now)%width_at = state(now)%at
     call read_count(edit%width)
-    if (here() == '.') then
+    if (here() == iachar('.')) then
       state(now)%at = state(now)%at + 1
       call read_count(edit%digits)
-      if (index('ENSXG', letter) > 0 .and. here() == 'E') then
+      if (index('ENSXG', letter) > 0 .and. here() == iachar('E')) then
         state(now)%at = state(now)%at + 1
         call read_count(edit%exponent)
       end if
