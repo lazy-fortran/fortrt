@@ -3,7 +3,8 @@
 module fortrt_gnu
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, stride, address_of, copy_bytes
+  use fortrt_boxes, only: fortrt_box, stride, address_of, copy_bytes, fortrt_take_memory, fortrt_give_memory, &
+                          fortrt_copy_memory
   use fortrt_system, only: call_system, last_error, file_size
   use fortrt_stop, only: end_text
   use fortrt_units, only: unit, find_unit, finish_all, flush_all, flush_unit, place_of, move_to, start_line, read_exactly, &
@@ -24,6 +25,7 @@ module fortrt_gnu
   public :: etime_any, call_etime_any, dtime_any, call_dtime_any, second_any, call_second_any, secnds_any, mclock_any, &
             mclock8_any, time_any, time8_any, ctime_any, call_ctime_any, fdate_any, call_fdate_any, gmtime_any, ltime_any, &
             idate_any, itime_any
+  public :: malloc_any, free_any
   public :: irand_any, rand_any, ran_any, srand_any, cotan_r8, cotan_c8, cotand_r8
 
   integer(int64), parameter :: s_stat = 4, s_fstat = 5, s_lstat = 6, s_control = 16, s_access = 21, s_sleep = 35, s_process = 39, &
@@ -851,5 +853,27 @@ contains
     y = 1/tan(rest*degree)
     if (rest == 90) y = 0
   end function cotand_r8
+
+  !> Memory for Cray pointers. Its size stands 16 bytes before it
+  function malloc_any(size) result(address)
+    integer(int64), intent(in) :: size
+    integer(int64) :: address
+    integer(int64), target :: kept
+    kept = size
+    address = 0
+    if (size < 0) return
+    call fortrt_take_memory(size + 16, address)
+    if (address == 0) return
+    call fortrt_copy_memory(address, transfer(c_loc(kept), address), 8_int64)
+    address = address + 16
+  end function malloc_any
+
+  subroutine free_any(ptr)
+    integer(int64), intent(in) :: ptr
+    integer(int64), target :: size
+    if (ptr == 0) return
+    call fortrt_copy_memory(transfer(c_loc(size), ptr), ptr - 16, 8_int64)
+    call fortrt_give_memory(size + 16, ptr - 16)
+  end subroutine free_any
 
 end module fortrt_gnu
