@@ -549,6 +549,7 @@ contains
       else if (count < len(text)) then
         count = count + 1
         text(count:count) = raw(i:i)
+        if (raw(i:i) == achar(31)) text(count:count) = ' '     ! that is how a blank inside a word is passed on
         in_word = .true.
       end if
     end do
