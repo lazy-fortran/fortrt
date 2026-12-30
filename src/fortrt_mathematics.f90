@@ -120,7 +120,7 @@ contains
     if (.not. is_finite(x)) return
     call turn_degrees(x, s, c)
     y = value(s)
-    if (y == 0) y = sign(y, x)
+    if (y == 0) y = sign(y, x)*value(c)              ! gfortran's sign: sind(180.) is -0
   end function sind_r8
 
   pure elemental function cosd_r8(x) result(y)
@@ -141,7 +141,11 @@ contains
     y = not_a_number(x)
     if (.not. is_finite(x)) return
     call turn_degrees(x, s, c)
-    y = quotient(s, c)
+    if (value(s) == 0 .or. value(c) == 0) then       ! the sign of 0 and of the infinite value
+      y = sind_r8(x)/cosd_r8(x)
+    else
+      y = quotient(s, c)
+    end if
   end function tand_r8
 
   pure elemental function sinpi_r8(x) result(y)
@@ -173,7 +177,11 @@ contains
     y = not_a_number(x)
     if (.not. is_finite(x)) return
     call turn_halves(x, s, c)
-    y = quotient(s, c)
+    if (value(s) == 0 .or. value(c) == 0) then
+      y = sinpi_r8(x)/cospi_r8(x)
+    else
+      y = quotient(s, c)
+    end if
   end function tanpi_r8
 
   pure elemental function quotient(s, c) result(y)   ! c can be 0

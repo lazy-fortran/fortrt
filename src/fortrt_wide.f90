@@ -4,7 +4,7 @@ module fortrt_wide
   use, intrinsic :: iso_fortran_env, only: int64, real64
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, pack_short, add_numbers, &
                                  multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
-                                 integer_of_number, c_finite, c_zero
+                                 integer_of_number, c_finite, c_zero, c_infinite, c_nan
   implicit none
   private
   public :: operate, compare, change_sign, root, from_real, to_real, from_integer, to_integer, change_kind, &
@@ -15,8 +15,53 @@ module fortrt_wide
   integer, parameter :: o_and = 21, o_or = 22, o_xor = 23, o_shift_left = 24, o_shift_right = 25
   integer, parameter :: o_equal = 27, o_not_equal = 28, o_less = 29, o_less_equal = 30, o_greater = 31, o_greater_equal = 32
   integer(int64), parameter :: low_half = 4294967295_int64
+  ! Bits of the state of the processor's own real numbers, which holds the flags of these numbers too
+  integer(int64), parameter :: invalid = 1, divided_by_zero = 4, overflow = 8, underflow = 16, inexact = 32
+  integer, parameter :: bias = 16383, infinite = 32767
+
+  interface
+    subroutine fortrt_get_float_state(state)
+      import :: int64
+      integer(int64), intent(inout) :: state
+    end subroutine fortrt_get_float_state
+    subroutine fortrt_set_float_state(state)
+      import :: int64
+      integer(int64), intent(inout) :: state
+    end subroutine fortrt_set_float_state
+  end interface
 
 contains
+
+  subroutine raise(flags)
+    integer(int64), intent(in) :: flags
+    integer(int64) :: state
+    state = 0
+    call fortrt_get_float_state(state)
+    if (iand(state, flags) == flags) return          ! writing the state is slow
+    state = ior(state, flags)
+    call fortrt_set_float_state(state)
+  end subroutine raise
+
+  subroutine pack_result(kind, x, c)
+    integer, intent(in) :: kind
+    type(wide_number), intent(in) :: x
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: packed
+    real(real64), volatile :: large
+    integer :: exponent
+    call pack_wide(kind, x, c(1), c(2))
+    if (x%class /= c_finite) return
+    exponent = x%exponent + bias
+    if (exponent < 1) then
+      call unpack_wide(kind, c(1), c(2), packed)
+      if (packed%high /= x%high .or. packed%low /= x%low) call raise(ior(underflow, inexact))
+    else if (iand(ishft(c(2), merge(0, -48, kind == 10)), int(infinite, int64)) == infinite) then
+      call raise(ior(overflow, inexact))
+    else if (merge(x%low, iand(x%low, 32767_int64), kind == 10) /= 0) then
+      large = 1                                      ! the processor raises inexact here, quicker than raise does
+      large = large + 2.0_real64**(-60)
+    end if
+  end subroutine pack_result
 
   subroutine operate(operation, kind, c, b, a)       ! c = a + b
     integer, intent(in) :: operation, kind
@@ -36,7 +81,9 @@ contains
     case default
       call divide_numbers(x, y, z)
     end select
-    call pack_wide(kind, z, c(1), c(2))
+    if (z%class == c_nan .and. x%class /= c_nan .and. y%class /= c_nan) call raise(invalid)
+    if (z%class == c_infinite .and. x%class /= c_infinite .and. y%class /= c_infinite) call raise(divided_by_zero)
+    call pack_result(kind, z, c)
   end subroutine operate
 
   function holds(operation, order) result(answer)
@@ -85,7 +132,8 @@ contains
     type(wide_number) :: x, z
     call unpack_wide(kind, a(1), a(2), x)
     call root_of_number(x, z)
-    call pack_wide(kind, z, c(1), c(2))
+    if (z%class == c_nan .and. x%class /= c_nan) call raise(invalid)
+    call pack_result(kind, z, c)
   end subroutine root
 
   subroutine from_real(kind, c, a)
@@ -101,9 +149,17 @@ contains
     integer, intent(in) :: kind, to
     integer(int64), intent(in) :: a(2)
     integer(int64), intent(inout) :: bits
-    type(wide_number) :: x
+    type(wide_number) :: x, packed
     call unpack_wide(kind, a(1), a(2), x)
     call pack_short(to, x, bits)
+    if (x%class /= c_finite) return
+    call unpack_short(to, bits, packed)
+    if (packed%class == c_infinite) then
+      call raise(ior(overflow, inexact))
+    else if (packed%high /= x%high .or. x%low /= 0) then
+      call raise(inexact)
+      if (x%exponent < merge(-126, -1022, to == 4)) call raise(underflow)
+    end if
   end subroutine to_real
 
   subroutine from_integer(kind, c, a)

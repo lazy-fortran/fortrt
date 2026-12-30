@@ -580,6 +580,7 @@ contains
     k = anint_r16(x/half_pi)
     if (.not. abs(x) <= huge(x)) k = 0
     r = ((x - k*half_pi_1) - k*half_pi_2) - k*half_pi_3
+    if (abs(k) <= 0) r = x                           ! -0 keeps its sign
     if (.not. abs(x) <= huge(x)) r = x - x
     quadrant = int(modulo_r16(k, 4.0_r16))
   end subroutine reduce
@@ -974,6 +975,7 @@ contains
       c = r
     end select
     if (abs(s) <= 0) s = sign(0.0_r16, x)
+    if (abs(s) <= 0 .and. circle > 2) s = s*c        ! gfortran's sign: sind(180.) is -0, but sinpi(1.) is 0
     if (abs(c) <= 0) c = 0
   end subroutine turn
 

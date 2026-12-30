@@ -42,6 +42,9 @@ module fortrt_units
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
     logical :: is_asynchronous = .false.
+    integer :: transfers = 0                         !! asynchronous ones so far. The last one has the number transfers - 1
+    integer :: late_status = 0                       !! of an error in one of them, which WAIT or CLOSE says
+    character(len=:), allocatable :: late_message
     character(len=1) :: carriage = 'L'               !! what ends a line: L a line feed, N nothing, F the first letter says it
     character(len=1) :: share = ' '                  !! R denyrw, N denynone
     logical :: is_protected = .false.                !! readonly: close does not delete the file
@@ -131,6 +134,8 @@ contains
     unit(u)%has_delimiter = .false.
     unit(u)%is_utf8 = .false.
     unit(u)%is_asynchronous = .false.
+    unit(u)%transfers = 0
+    unit(u)%late_status = 0
     unit(u)%is_turned = .false.
     unit(u)%carriage = 'L'
     unit(u)%share = ' '
