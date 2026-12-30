@@ -3,7 +3,7 @@ module fortrt_omp_lib
   use, intrinsic :: iso_fortran_env, only: int8, int32, int64, real64
   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_size_t, c_associated, c_int, c_f_pointer, &
                                          c_intptr_t, c_loc
-  use fortrt_boxes, only: fortrt_take_memory, fortrt_give_memory, fortrt_copy_memory
+  use fortrt_boxes, only: fortrt_box, count_elements, fortrt_take_memory, fortrt_give_memory, fortrt_copy_memory
   use fortrt_stop, only: end_text
   use fortrt_system, only: call_system
   use fortrt_clock, only: nanoseconds, steady_time
@@ -17,7 +17,7 @@ module fortrt_omp_lib
   private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
              fortrt_give_memory, &
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, &
-             allocated_memory, is_there, c_intptr_t, c_loc, host_text, &
+             allocated_memory, placed_memory, place_box, fortrt_box, count_elements, fortrt_take_aligned, is_there, c_intptr_t, c_loc, host_text, &
              read_affinity_format, end_text, call_system, affinity_format, &
              affinity_text, add_field, processor_list, decimal_text, hexadecimal_text, interop_status, property_names, &
              host_device
@@ -144,6 +144,14 @@ module fortrt_omp_lib
     end subroutine fortrt_unlock_library
   end interface
   private :: fortrt_lock_library, fortrt_unlock_library
+
+  interface
+    subroutine fortrt_take_aligned(bytes, alignment, address)
+      import :: int64
+      integer(int64), intent(in) :: bytes, alignment
+      integer(int64), intent(out) :: address
+    end subroutine fortrt_take_aligned
+  end interface
 
 contains
 
@@ -619,6 +627,35 @@ contains
     call c_f_pointer(ptr, content, [bytes])
     content = 0_int8
   end function allocated_memory
+
+  !> Memory for a variable of the directive allocate. free of C ends it like any other
+  function placed_memory(bytes, alignment, allocator) result(address)
+    integer(int64), intent(in) :: bytes, alignment
+    integer(omp_allocator_handle_kind), intent(in) :: allocator
+    integer(int64) :: address
+    type(allocator_record), pointer :: one
+    integer(int64) :: needed
+    integer(omp_allocator_handle_kind) :: from
+    from = allocator
+    if (from == omp_null_allocator) from = omp_get_default_allocator()
+    needed = max(alignment, 16_int64)
+    if (from > predefined_allocators) then
+      call c_f_pointer(transfer(from, c_null_ptr), one)
+      needed = max(needed, one%alignment)
+    end if
+    call fortrt_take_aligned(max(bytes, 1_int64), needed, address)
+  end function placed_memory
+
+  !> The same for what the statement allocate has just made, before it gets a value
+  subroutine place_box(box, alignment, allocator)
+    type(fortrt_box), intent(inout) :: box
+    integer(int64), intent(in) :: alignment
+    integer(omp_allocator_handle_kind), intent(in) :: allocator
+    integer(int64) :: bytes
+    bytes = count_elements(box)*box%length
+    call fortrt_give_memory(bytes, box%address)
+    box%address = placed_memory(bytes, alignment, allocator)
+  end subroutine place_box
 
   type(c_ptr) function omp_alloc(size, allocator) bind(c)
     integer(c_size_t), value :: size
