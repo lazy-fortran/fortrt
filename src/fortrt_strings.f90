@@ -80,16 +80,24 @@ contains
   !> as filled with spaces.
   function compare(a, b) result(order)
     character(len=*), intent(in) :: a, b
-    integer :: order, i, x, y
+    integer :: order, i, shared
     order = 0
-    do i = 1, max(len(a), len(b))
-      x = 32
-      y = 32
-      if (i <= len(a)) x = ichar(a(i:i))
-      if (i <= len(b)) y = ichar(b(i:i))
-      if (x /= y) then
-        order = 1
-        if (x < y) order = -1
+    shared = min(len(a), len(b))
+    do i = 1, shared
+      if (ichar(a(i:i)) /= ichar(b(i:i))) then
+        order = merge(-1, 1, ichar(a(i:i)) < ichar(b(i:i)))
+        return
+      end if
+    end do
+    do i = shared + 1, len(a)
+      if (ichar(a(i:i)) /= 32) then
+        order = merge(-1, 1, ichar(a(i:i)) < 32)
+        return
+      end if
+    end do
+    do i = shared + 1, len(b)
+      if (ichar(b(i:i)) /= 32) then
+        order = merge(-1, 1, 32 < ichar(b(i:i)))
         return
       end if
     end do

@@ -156,16 +156,30 @@ contains
     character(len=*), intent(in) :: string, set
     logical, intent(in), optional :: back
     logical, intent(in) :: is_member
-    integer :: place, i, k
-    logical :: from_end, found
+    integer :: place, i, k, code
+    integer(int64) :: members(0:3)                   ! one bit for each letter
+    logical :: from_end, found, has_members
     from_end = .false.
     if (present(back)) from_end = back
     place = 0
-    do i = 1, len(string)
-      found = .false.
+    has_members = len(string) > 2 .and. len(set) > 4
+    if (has_members) then
+      members = 0
       do k = 1, len(set)
-        if (string(i:i) == set(k:k)) found = .true.
+        code = ichar(set(k:k))
+        members(code/64) = ibset(members(code/64), mod(code, 64))
       end do
+    end if
+    do i = 1, len(string)
+      if (has_members) then
+        code = ichar(string(i:i))
+        found = btest(members(code/64), mod(code, 64))
+      else
+        found = .false.
+        do k = 1, len(set)
+          if (string(i:i) == set(k:k)) found = .true.
+        end do
+      end if
       if (found .eqv. is_member) then
         place = i
         if (.not. from_end) return
