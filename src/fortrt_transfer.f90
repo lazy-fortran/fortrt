@@ -1060,6 +1060,7 @@ contains
     use fortrt_system, only: last_error, is_folder
     integer(int64), intent(in) :: bytes, address
     integer :: u
+    integer(int64) :: rest
     logical :: has_ended
     u = state(now)%u
     if (state(now)%operation == o_write) then
@@ -1075,6 +1076,9 @@ contains
     end if
     if (state(now)%status /= 0) return
     if (unit(u)%position + bytes > unit(u)%length) then
+      rest = unit(u)%length - unit(u)%position       ! the first elements get their values
+      if (rest > 0) call fortrt_copy_memory(address, address_of(unit(u)%line) + unit(u)%position, rest)
+      unit(u)%position = unit(u)%length
       if (state(now)%is_broken) return               ! end_items reports it
       call set_error(5016, 'I/O past end of record on unformatted file')
       return
