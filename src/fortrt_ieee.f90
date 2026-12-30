@@ -12,7 +12,7 @@ module fortrt_ieee
   end type choice
 
   interface
-    subroutine fortrt_get_float_state(state)         ! MXCSR of x86-64
+    subroutine fortrt_get_float_state(state)         ! MXCSR of x86-64. Bit 16, if set before, stays when the processor never halts
       import :: int64
       integer(int64), intent(inout) :: state
     end subroutine fortrt_get_float_state
@@ -413,10 +413,13 @@ contains
     if (present(x)) answer = x%length <= 16
   end function ieee_support_flag_any
 
-  elemental function ieee_support_halting_any(flag) result(answer)
+  impure elemental function ieee_support_halting_any(flag) result(answer)
     type(choice), intent(in) :: flag
     logical :: answer
-    answer = flag%number > 0
+    integer(int64) :: bits
+    bits = 65536
+    call fortrt_get_float_state(bits)
+    answer = flag%number > 0 .and. .not. btest(bits, 16)
   end function ieee_support_halting_any
 
   pure function ieee_support_rounding_any(round_value, x) result(answer)
