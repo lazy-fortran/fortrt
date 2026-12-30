@@ -15,6 +15,7 @@ module fortrt_random
   integer, parameter :: r10 = selected_real_kind(18), r16 = selected_real_kind(33)
   integer(int64) :: state(4) = 0
   logical :: is_seeded = .false.
+  integer(int64) :: seeds = 0                        ! from the clock
 
   ! Seeds are used with the keys of libgfortran, last word first, so that a program gets the numbers it gets from gfortran.
   integer(int64), parameter :: keys(4) = [int(z'bd0c5b6e50c2df49', int64), int(z'd46061cd46e1df38', int64), &
@@ -59,7 +60,8 @@ contains
   end subroutine fill_state
 
   subroutine seed_by_time()
-    call fill_state(ieor(nanoseconds(real_time), shiftl(nanoseconds(1), 20)))
+    seeds = seeds + 1                                ! the clock of macOS goes on only once in a microsecond
+    call fill_state(ieor(ieor(nanoseconds(real_time), shiftl(nanoseconds(1), 20)), shiftl(seeds, 48)))
   end subroutine seed_by_time
 
   subroutine random_number_r8(harvest)

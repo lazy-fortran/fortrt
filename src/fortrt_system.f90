@@ -24,6 +24,7 @@ module fortrt_system
   integer(int64), parameter :: c_read = 0, c_write = 1, c_open = 2, c_close = 3, c_place = 8, c_access = 21, c_cut = 77, &
                                c_state = 4, c_remove_folder = 84, &
                                c_remove = 87
+  integer, parameter :: not_permitted = 1
   integer, parameter :: is_folder = 21               !! an error
   integer :: last_error = 0                          !! number of the system, 0: none
 
@@ -116,9 +117,13 @@ contains
     character(len=*), intent(in) :: name
     character(len=len(name) + 1), target :: text
     integer(int64) :: result
+    integer :: error
     text = name//achar(0)
     call system(c_remove, address_of(text), 0_int64, 0_int64, result)
-    if (last_error == is_folder) call system(c_remove_folder, address_of(text), 0_int64, 0_int64, result)
+    error = last_error
+    if (error /= is_folder .and. error /= not_permitted) return        ! macOS says the second one of a folder
+    call system(c_remove_folder, address_of(text), 0_int64, 0_int64, result)
+    if (result < 0 .and. error == not_permitted) last_error = error
   end subroutine remove_file
 
   function can_use(name, mode) result(answer)        ! 0 it exists, 2 write, 4 read
