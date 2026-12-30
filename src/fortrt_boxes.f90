@@ -105,7 +105,7 @@ contains
   function is_contiguous_any(array) result(answer)
     type(fortrt_box), intent(in) :: array
     logical :: answer
-    answer = count_elements(array) <= 1
+    answer = count_elements(array) == 1              ! of an array without elements the distances decide, as with gfortran
     if (.not. answer) answer = has_no_gaps(array)
   end function is_contiguous_any
 

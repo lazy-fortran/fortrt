@@ -9,9 +9,10 @@ module fortrt_random
   implicit none
   private
   public :: random_number_r4, random_number_r8, random_number_i8, random_number_u8, random_number_u4, random_number_u2, &
-               random_number_u1, &
+               random_number_u1, random_number_r10, random_number_r16, &
              random_seed_any, random_init_any
 
+  integer, parameter :: r10 = selected_real_kind(18), r16 = selected_real_kind(33)
   integer(int64) :: state(4) = 0
   logical :: is_seeded = .false.
 
@@ -102,6 +103,28 @@ contains
     call draw(harvest)
     harvest = ishft(harvest, -56)
   end subroutine random_number_u1
+
+  subroutine random_number_r16(x)
+    real(r16), intent(out) :: x
+    integer(int64) :: high, low
+    call random_number_u8(high)
+    call random_number_u8(low)
+    x = (without_sign(high) + without_sign(shiftl(shiftr(low, 15), 15))*2.0_r16**(-64))*2.0_r16**(-64)       ! 113 bits
+  end subroutine random_number_r16
+
+  subroutine random_number_r10(x)
+    real(r10), intent(out) :: x
+    integer(int64) :: bits
+    call random_number_u8(bits)
+    x = real(without_sign(bits)*2.0_r16**(-64), r10)
+  end subroutine random_number_r10
+
+  pure function without_sign(bits) result(x)
+    integer(int64), intent(in) :: bits
+    real(r16) :: x
+    x = bits
+    if (bits < 0) x = x + 2.0_r16**64
+  end function without_sign
 
   subroutine random_seed_any(size, put, get)
     integer(int64), intent(out), optional :: size

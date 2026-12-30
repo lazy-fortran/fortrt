@@ -228,7 +228,7 @@ contains
       w = plain_quotient(a, b)
     else if (largest <= 0 .or. .not. largest <= huge(largest)) then
       w = whole(real(a)/largest, aimag(a)/largest)   ! infinite, 0 or not a number
-      if (largest <= 0) w = whole(real(a)/abs(real(b)), aimag(a)/abs(real(b)))
+      if (largest <= 0) w = whole(largest/largest, largest/largest)          ! by 0: not a number, as with gfortran
     else
       down = -exponent_r16(largest)
       up = 0
