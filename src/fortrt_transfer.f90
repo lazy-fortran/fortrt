@@ -1303,8 +1303,10 @@ contains
           call end_group()
         else
           if (.not. has_value) return
-          if (.not. state(now)%found_edit) &
+          if (.not. state(now)%found_edit) then
             call set_error(5006, 'Insufficient data descriptors in format after reversion')
+            return
+          end if
           state(now)%found_edit = .false.
           if (.not. state(now)%has_dollar) call end_line()
           state(now)%at = state(now)%revert_to

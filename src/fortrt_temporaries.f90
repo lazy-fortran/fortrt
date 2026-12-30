@@ -2,11 +2,11 @@
 !> in front of the statement and releases everything behind it at its end.
 !> Each thread has its own.
 module fortrt_temporaries
-  use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_char, c_null_ptr, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int64
   implicit none
   private
-  public :: mark, take, release, end_later, count_ends, object_to_end, procedure_to_end, drop_ends
+  public :: mark, take, release, end_later, count_ends, object_to_end, procedure_to_end, drop_ends, give_back
 
   interface
     subroutine fortrt_take_memory(bytes, address)
@@ -139,6 +139,20 @@ contains
     call find_thread(t)
     address = t%procedure_for(number)
   end function procedure_to_end
+
+  !> A section whose elements belong to several objects was changed in a copy.
+  !> list: the number of elements, their bytes, the address of the copy, those of the elements
+  subroutine give_back(list)
+    integer(int64), intent(in) :: list(*)
+    character(len=1, kind=c_char), pointer :: from(:), to(:)
+    integer(int64) :: i, first
+    call c_f_pointer(transfer(list(3), c_null_ptr), from, [list(1)*list(2)])
+    do i = 1, list(1)
+      call c_f_pointer(transfer(list(3 + i), c_null_ptr), to, [list(2)])
+      first = (i - 1)*list(2)
+      to = from(first + 1:first + list(2))
+    end do
+  end subroutine give_back
 
   !> All but the first ones
   subroutine drop_ends(count)
