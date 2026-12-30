@@ -6,12 +6,14 @@
 module fortrt_threads
   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+  use fortrt_stop, only: end_text
   implicit none
   private
   public :: run_team, thread_number, team_size, team_level, active_level, number_at_level, size_at_level, barrier
   public :: begin_loop, next_part, end_loop, begin_iteration, end_iteration, begin_ordered, end_ordered, post, wait_for
   public :: begin_distribute, set_team, is_first_team, enter_task, leave_task, region_key
   public :: begin_single, end_single, offer, offered
+  public :: report_error, share_task
   public :: begin_critical, end_critical, begin_exclusive, end_exclusive
   public :: own_copy, first_copy
   public :: lock_word, unlock_word, try_word, thread_key
@@ -693,6 +695,41 @@ contains
     t%set%depth = t%set%depth - 1
     t%set%limit = int(before/4)
   end subroutine leave_task
+
+  !> taskloop: the iterations of a task from first to last, the first task is 0. wanted: the number of tasks or, with is_size, of
+  !> iterations for each
+  subroutine share_task(task, total, wanted, is_size, is_strict, first, last)
+    integer(int64), intent(in) :: task, total, wanted
+    logical, intent(in) :: is_size, is_strict
+    integer(int64), intent(out) :: first, last
+    integer(int64) :: size, tasks, rest
+    if (is_size .and. is_strict) then
+      size = max(wanted, 1_int64)
+      first = task*size
+      last = min(size, total - first) + first - 1
+      return
+    end if
+    tasks = min(wanted, total)
+    if (is_size) tasks = total/max(wanted, 1_int64)
+    tasks = max(tasks, 1_int64)
+    size = total/tasks
+    rest = mod(total, tasks)
+    first = task*size + min(task, rest)
+    last = first + size - 1
+    if (task < rest) last = last + 1
+  end subroutine share_task
+
+  !> omp error at(execution)
+  subroutine report_error(is_fatal, message)
+    logical, intent(in) :: is_fatal
+    character(len=*), intent(in) :: message
+    character(len=:), allocatable :: line
+    line = 'error directive encountered'
+    if (is_fatal) line = 'fatal error: '//line
+    if (len(message) > 0) line = line//': '//message
+    call end_text(new_line('a')//'libgomp: '//line)
+    if (is_fatal) stop 1, quiet=.true.
+  end subroutine report_error
 
   !> Iterations for this thread from first to last. first > last: there are none left
   subroutine next_part(first, last)
