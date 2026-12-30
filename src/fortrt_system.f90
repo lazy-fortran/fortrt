@@ -6,7 +6,8 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_memory_of, size_of_name
+            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_environment_words, &
+            read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -172,9 +173,22 @@ contains
   subroutine read_command_words(text, count)
     character(len=*), intent(inout) :: text
     integer, intent(out) :: count
+    call read_all('/proc/self/cmdline', text, count)
+  end subroutine read_command_words
+
+  subroutine read_environment_words(text, count)
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: count
+    call read_all('/proc/self/environ', text, count)
+  end subroutine read_environment_words
+
+  subroutine read_all(name, text, count)
+    character(len=*), intent(in) :: name
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: count
     integer :: file, step
     count = 0
-    call open_file('/proc/self/cmdline', for_reading, file)
+    call open_file(name, for_reading, file)
     if (file < 0) return
     do while (count < len(text))
       call read_file(file, text(count + 1:), step)
@@ -182,6 +196,6 @@ contains
       count = count + step
     end do
     call close_file(file)
-  end subroutine read_command_words
+  end subroutine read_all
 
 end module fortrt_system

@@ -3,7 +3,7 @@ module fortrt_command
   use, intrinsic :: iso_fortran_env, only: int32, int64
   use, intrinsic :: iso_c_binding, only: c_loc
   use fortrt_boxes, only: address_of
-  use fortrt_system, only: call_system, open_file, read_file, close_file, for_reading, read_command_words
+  use fortrt_system, only: call_system, read_command_words, read_environment_words
   use fortrt_stop, only: fail
   use fortrt_units, only: flush_all
   implicit none
@@ -32,29 +32,13 @@ module fortrt_command
 
 contains
 
-  subroutine read_text(name, text, count)
-    character(len=*), intent(in) :: name
-    character(len=*), intent(inout) :: text
-    integer, intent(out) :: count
-    integer :: file, step
-    count = 0
-    call open_file(name, for_reading, file)
-    if (file < 0) return
-    do while (count < len(text))
-      call read_file(file, text(count + 1:), step)
-      if (step == 0) exit
-      count = count + step
-    end do
-    call close_file(file)
-  end subroutine read_text
-
   subroutine read_environment(text, count)           ! each variable with a byte 0 behind it
     character(len=*), intent(inout) :: text
     integer, intent(out) :: count
     integer(int64) :: list
     call fortrt_get_environment(list)
     if (list == 0) then
-      call read_text('/proc/self/environ', text, count)
+      call read_environment_words(text, count)
     else
       call read_list(list, text, count)
     end if

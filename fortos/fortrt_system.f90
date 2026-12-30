@@ -7,7 +7,8 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_memory_of, size_of_name
+            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_environment_words, &
+            read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -556,5 +557,14 @@ contains
       text(count:count) = achar(0)
     end if
   end subroutine read_command_words
+
+  !> The system gives a program no variables. Its person has one folder, and programs look for it under this name
+  subroutine read_environment_words(text, count)
+    character(len=*), intent(inout) :: text
+    integer, intent(out) :: count
+    character(len=*), parameter :: home = 'HOME=/root'//achar(0)
+    count = min(len(home), len(text))
+    text(1:count) = home(1:count)
+  end subroutine read_environment_words
 
 end module fortrt_system

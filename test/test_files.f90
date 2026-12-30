@@ -12,6 +12,7 @@ program test_files
   call direct()
   call names()
   call scratch()
+  call home()
   if (failures == 0) print '(a)', 'All files work'
   if (failures > 0) print '(a)', 'Not all files work'
   if (failures > 0) error stop 1
@@ -150,4 +151,10 @@ contains
     if (len_trim(file) > 0) inquire (file=file, exist=is_there)
     call check(.not. is_there, 'which is gone when it is closed')
   end subroutine scratch
+  subroutine home()                                  ! where programs keep the files of their person
+    character(len=300) :: folder
+    integer :: length
+    call get_environment_variable('HOME', folder, length)
+    call check(length > 1 .and. folder(1:1) == '/', 'the folder of the person')
+  end subroutine home
 end program test_files
