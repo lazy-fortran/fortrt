@@ -4,7 +4,7 @@ program test_wide_numbers
   use fortrt_wide_numbers
   use fortrt_wide, only: operate_long, compare_long, shift_long, long_to_real, long_from_real, long_to_wide, long_from_wide
   implicit none
-  integer, parameter :: r10 = 10, r16 = 16, i16 = 16, draws = 40000
+  integer, parameter :: r10 = selected_real_kind(18), r16 = 16, i16 = 16, draws = 40000
   integer :: i, wrong = 0
   real(r16) :: a, b
   integer(i16) :: m, n
@@ -16,7 +16,7 @@ program test_wide_numbers
     if (mod(i, 50) == 0) b = 0
     if (mod(i, 77) == 0) a = 0
     call check_arithmetic(a, b)
-    call check_short_arithmetic(real(a, r10), real(b, r10))
+    if (precision(1.0_r10) == 18) call check_short_arithmetic(real(a, r10), real(b, r10))
     if (mod(i, 20) == 0 .and. abs(a) <= huge(a)) call check_text(abs(a))
     call draw_integer(m)
     call draw_integer(n)

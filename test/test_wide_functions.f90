@@ -6,7 +6,7 @@ program test_wide_functions
   use fortrt_wide_functions
   use fortrt_wide_complex
   implicit none
-  integer, parameter :: r10 = 10, r16 = 16, draws = 3000
+  integer, parameter :: r10 = selected_real_kind(18), r16 = 16, draws = 3000
   real(r16), parameter :: bessel_unit = 0.1_r16
   real(r16) :: h(3), x, y, z
   complex(r16) :: u, v
@@ -81,8 +81,8 @@ contains
     call compare('floor', real(floor_r16(x*7), r16), real(floor(x*7), r16), 0)
     call compare('spacing', spacing_r16(x), spacing(x), 0)
     call compare('nearest', nearest_r16(x, -1.0_r16), nearest(x, -1.0_r16), 0)
-    call compare('nearest with 64 bits', real(nearest_r10(real(x, r10), 1.0_r16), r16), real(nearest(real(x, r10), 1.0_r16), &
-        r16), 0)
+    if (precision(1.0_r10) == 18) call compare('nearest with 64 bits', real(nearest_r10(real(x, r10), 1.0_r16), r16), &
+        real(nearest(real(x, r10), 1.0_r16), r16), 0)
     call compare('scale', scale_r16(x, -16490_int64), scale(x, -16490), 0)
   end subroutine check_parts
 

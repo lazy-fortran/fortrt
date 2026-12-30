@@ -1,19 +1,16 @@
 !> An array as internal unit: its box ends with its last dimension, and here the memory behind it cannot be read.
 program test_internal_unit
-  use, intrinsic :: iso_c_binding, only: c_ptr, c_int, c_size_t, c_long, c_null_ptr, c_loc, c_f_pointer
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_int, c_size_t, c_loc, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int8, int64
   use fortrt_boxes, only: fortrt_box
   use fortrt_transfer, only: set_internal, state, now
   implicit none
   interface
-    function mmap(address, length, protection, flags, file, offset) result(place) bind(c)
-      import :: c_ptr, c_int, c_size_t, c_long
-      type(c_ptr), value :: address
-      integer(c_size_t), value :: length
-      integer(c_int), value :: protection, flags, file
-      integer(c_long), value :: offset
+    function aligned_alloc(alignment, length) result(place) bind(c)
+      import :: c_ptr, c_size_t
+      integer(c_size_t), value :: alignment, length
       type(c_ptr) :: place
-    end function mmap
+    end function aligned_alloc
     function mprotect(address, length, protection) result(status) bind(c)
       import :: c_ptr, c_int, c_size_t
       type(c_ptr), value :: address
@@ -22,14 +19,14 @@ program test_internal_unit
       integer(c_int) :: status
     end function mprotect
   end interface
-  integer(c_int), parameter :: readable = 3, unreadable = 0, private_memory = 34
+  integer(c_int), parameter :: unreadable = 0
   integer(c_size_t), parameter :: page = 65536, box_bytes = 24 + 2*24        ! two dimensions
   character(len=4), target :: units(2, 4)
   integer(int8), pointer :: bytes(:)
   type(fortrt_box), pointer :: box
   type(c_ptr) :: memory
 
-  memory = mmap(c_null_ptr, 2*page, readable, private_memory, -1_c_int, 0_c_long)
+  memory = aligned_alloc(page, 2*page)
   call c_f_pointer(memory, bytes, [2*page])
   if (mprotect(c_loc(bytes(page + 1)), page, unreadable) /= 0) error stop 'internal unit: no protected memory'
   call c_f_pointer(c_loc(bytes(page - box_bytes + 1)), box)

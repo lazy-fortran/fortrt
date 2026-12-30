@@ -5,7 +5,7 @@ program test_spacing_flags
   use fortrt_model, only: spacing_r4, spacing_r8
   use fortrt_wide_functions, only: spacing_r10, spacing_r16
   implicit none
-  integer, parameter :: r10 = 10, r16 = 16
+  integer, parameter :: r10 = selected_real_kind(18), r16 = 16
   real(real32), volatile :: a
   real(real64), volatile :: b
   real(r10), volatile :: c
@@ -18,7 +18,7 @@ program test_spacing_flags
   call ieee_set_flag(ieee_all, .false.)
   if (abs(spacing_r4(a) - epsilon(a)) > 0) error stop 'spacing_r4'
   if (abs(spacing_r8(b) - epsilon(b)) > 0) error stop 'spacing_r8'
-  if (abs(spacing_r10(c) - epsilon(c)) > 0) error stop 'spacing_r10'
+  if (precision(c) == 18 .and. abs(spacing_r10(c) - epsilon(c)) > 0) error stop 'spacing_r10'
   if (abs(spacing_r16(d) - epsilon(d)) > 0) error stop 'spacing_r16'
   call ieee_get_flag(ieee_invalid, is_invalid)
   call ieee_get_flag(ieee_divide_by_zero, is_divided)
