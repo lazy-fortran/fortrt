@@ -6,7 +6,7 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words
+            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -67,6 +67,14 @@ contains
     call system(c_read, int(file, int64), address_of(text), len(text, int64), result)
     count = int(max(result, 0_int64))
   end subroutine read_file
+
+  subroutine read_memory_of(file, address, bytes, count)
+    integer, intent(in) :: file
+    integer(int64), intent(in) :: address, bytes
+    integer(int64), intent(out) :: count
+    call system(c_read, int(file, int64), address, bytes, count)
+    count = max(count, 0_int64)
+  end subroutine read_memory_of
 
   subroutine write_file(file, text)
     integer, intent(in) :: file
@@ -139,6 +147,18 @@ contains
     device = transfer(state(1:8), 0_int64)
     number = transfer(state(9:16), 0_int64)
   end subroutine find_file
+
+  function size_of_name(name) result(bytes)          ! -1: there is no such file
+    character(len=*), intent(in) :: name
+    integer(int64) :: bytes, result
+    character(len=len(name) + 1), target :: text
+    character(len=144), target :: state
+    text = name//achar(0)
+    state = ' '
+    call system(c_state, address_of(text), address_of(state), 0_int64, result)
+    bytes = -1
+    if (result == 0) bytes = transfer(state(49:56), 0_int64)
+  end function size_of_name
 
   function system_nanoseconds(clock) result(time)
     integer, intent(in) :: clock

@@ -75,10 +75,10 @@ contains
     character(len=*), intent(in) :: name, mode
     integer(int64) :: error, bits
     bits = 0
-    if (index(mode, 'r') > 0) bits = bits + 4
-    if (index(mode, 'w') > 0) bits = bits + 2
-    if (index(mode, 'x') > 0) bits = bits + 1
-    if (verify(mode, 'rwx ') > 0) then
+    if (scan(mode, 'rR') > 0) bits = bits + 4
+    if (scan(mode, 'wW') > 0) bits = bits + 2
+    if (scan(mode, 'xX') > 0) bits = bits + 1
+    if (verify(mode, 'rwxRWX ') > 0) then
       error = 22
     else
       error = with_name(s_access, name, bits)

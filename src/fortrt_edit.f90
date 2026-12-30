@@ -661,7 +661,7 @@ contains
         call fill(text, n)
         return
       end if
-      if (edit%width <= 0) call add_zero(text, n)
+      if (edit%width <= 0 .and. mode%zero /= 'S') call add_zero(text, n)
       do i = 1, blanks
         call append(text, n, ' ')
       end do
@@ -675,7 +675,7 @@ contains
     character(len=*), intent(inout) :: text
     integer, intent(inout) :: n
     integer :: i
-    i = index(text(1:n), '.')
+    i = scan(text(1:n), '.,')
     if (i > 1) then
       if (scan(text(i - 1:i - 1), '+-') == 0) return
     end if
