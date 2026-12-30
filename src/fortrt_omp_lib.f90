@@ -17,7 +17,8 @@ module fortrt_omp_lib
   private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
              fortrt_give_memory, &
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, &
-             allocated_memory, placed_memory, place_box, fortrt_box, count_elements, fortrt_take_aligned, is_there, c_intptr_t, c_loc, host_text, &
+             allocated_memory, placed_memory, place_box, fortrt_box, count_elements, fortrt_take_aligned, is_there, &
+             c_intptr_t, c_loc, host_text, &
              read_affinity_format, end_text, call_system, affinity_format, &
              affinity_text, add_field, processor_list, decimal_text, hexadecimal_text, interop_status, property_names, &
              host_device
