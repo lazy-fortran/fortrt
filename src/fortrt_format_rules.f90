@@ -4,11 +4,20 @@ module fortrt_format_rules
   implicit none
   private
   public :: check_format
+  public :: found, features, form_width, form_exponent, form_empty, form_count, form_comma, form_dollar, form_hollerith, &
+            form_defined, form_mode, form_general, form_general_exponent, form_general_digits, form_real, form_logical, form_text
 
   integer, parameter :: depth_limit = 20
+  !> What only some standards or only output allow: a width of zero for numbers (form_width), for E and D (form_real), for G, L
+  !> and A, an exponent without digits, () in the format, X without a count, no comma, $, H, DT, DC or DP, G0.3E4 and G10
+  integer, parameter :: form_width = 1, form_real = 2, form_general = 3, form_logical = 4, form_text = 5, form_exponent = 6, &
+                        form_empty = 7, form_count = 8, form_comma = 9, form_dollar = 10, form_hollerith = 11, &
+                        form_defined = 12, form_mode = 13, form_general_exponent = 14, form_general_digits = 15, features = 15
   character(len=1), parameter :: c_end = achar(0)
   integer :: at                                      ! the last character read
   logical :: is_old                                  ! widths can be missing
+  logical :: found(features)                         ! in the last format
+  integer :: width                                   ! the last one, -1: missing
 
 contains
 
@@ -23,6 +32,9 @@ contains
     character(len=1) :: c
     logical :: has_count, has_sign, needs_comma, is_behind_scale
     is_old = is_legacy
+    do count = 1, features
+      found(count) = .false.
+    end do
     message = ' '
     place = 0
     at = 0
@@ -67,6 +79,7 @@ contains
         message = 'Missing comma between descriptors'
         exit
       end if
+      if (needs_comma .and. c /= c_end) found(form_comma) = .true.
       if (c == ',' .and. is_old) cycle
       needs_comma = .true.
       ! the number in front
@@ -99,6 +112,9 @@ contains
         depth = depth + 1
         needs_comma = .false.
         if (depth > depth_limit) message = 'Too many parentheses in format'
+        call next(text, c)
+        if (c == ')') found(form_empty) = .true.
+        call back(text)
       case ('*')
         if (has_count) call refuse(c, message)
         call next(text, c)
@@ -116,13 +132,16 @@ contains
         call next(text, c)
         if (c /= ',') call back(text)
       case ('H')
+        found(form_hollerith) = .true.
         at = at + count
         if (.not. has_count .or. at > len(text)) message = 'Missing count of the descriptor H in format'
         needs_comma = .false.
         call next(text, c)
         if (c /= ',') call back(text)
       case ('X')
+        if (.not. has_count) found(form_count) = .true.
       case ('$', '\')
+        found(form_dollar) = .true.
         if (has_count) call refuse(c, message)
       case default
         call check_descriptor(text, c, message)
@@ -207,6 +226,7 @@ contains
     case ('I', 'B', 'O', 'Z')
       if (letter == 'B' .and. (c == 'N' .or. c == 'Z')) return
       call check_width(text, c, message, .true.)
+      if (width == 0) found(form_width) = .true.
       if (message == ' ' .and. c == '.') then
         call next(text, c)
         call check_width(text, c, message, .true.)
@@ -214,6 +234,7 @@ contains
       call back(text)
     case ('A')
       call check_width(text, c, message, .false.)
+      if (width == 0) found(form_text) = .true.
       call back(text)
     case ('L')
       if (c == 'Z') then                             ! LZ, LZS, LZP
@@ -222,6 +243,7 @@ contains
         return
       end if
       call check_width(text, c, message, .false.)
+      if (width == 0) found(form_logical) = .true.
       call back(text)
     case ('T')
       if (c == 'L' .or. c == 'R') call next(text, c)
@@ -240,19 +262,23 @@ contains
     case ('R')
       if (index('UDZNCP', c) == 0) call refuse(c, message)
     case ('D')
-      if (c == 'C' .or. c == 'P') return
+      if (c == 'C' .or. c == 'P') then
+        found(form_mode) = .true.
+        return
+      end if
       if (c == 'T') then
+        found(form_defined) = .true.
         call check_defined(text, message)
         return
       end if
-      call check_real(text, c, message, .false., .false.)
+      call check_real(text, c, message, .false., form_real)
     case ('E')
       if (c == 'N' .or. c == 'S' .or. c == 'X') call next(text, c)
-      call check_real(text, c, message, .true., .false.)
+      call check_real(text, c, message, .true., form_real)
     case ('F')
-      call check_real(text, c, message, .false., .false.)
+      call check_real(text, c, message, .false., form_width)
     case ('G')
-      call check_real(text, c, message, .true., .true.)
+      call check_real(text, c, message, .true., form_general)
     case default
       call refuse(letter, message)
     end select
@@ -266,20 +292,27 @@ contains
     integer :: value
     logical :: has_value
     call read_number(text, c, value, has_value)
+    width = -1
+    if (has_value) width = value
     if (has_value .or. .not. is_needed .or. is_old) return
     message = 'Nonnegative width required in format'
     if (c == c_end) call refuse(c, message)
   end subroutine check_width
 
-  subroutine check_real(text, c, message, has_exponent, is_general)      ! w.dEe
+  subroutine check_real(text, c, message, has_exponent, feature)         ! w.dEe, feature: of a width of zero
     character(len=*), intent(in) :: text
     character(len=1), intent(inout) :: c
     character(len=60), intent(inout) :: message
-    logical, intent(in) :: has_exponent, is_general
+    logical, intent(in) :: has_exponent
+    integer, intent(in) :: feature
+    logical :: is_zero
     call check_width(text, c, message, .true.)
+    is_zero = width == 0
+    if (is_zero) found(feature) = .true.
     if (message /= ' ') return
     if (c /= '.') then
-      if (.not. is_general .and. .not. is_old) message = 'Period required in format'
+      if (feature == form_general .and. .not. is_zero) found(form_general_digits) = .true.
+      if (feature /= form_general .and. .not. is_old) message = 'Period required in format'
       call back(text)
       return
     end if
@@ -288,6 +321,8 @@ contains
     if (message == ' ' .and. has_exponent .and. c == 'E') then
       call next(text, c)
       call check_width(text, c, message, .true.)
+      if (width == 0) found(form_exponent) = .true.
+      if (feature == form_general .and. is_zero) found(form_general_exponent) = .true.
     end if
     call back(text)
   end subroutine check_real
