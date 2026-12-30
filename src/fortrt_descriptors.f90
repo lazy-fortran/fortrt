@@ -115,6 +115,8 @@ contains
     status = base_is_not_null
     if (attribute == attribute_allocatable .and. c_associated(base)) return
     bytes = bytes_of_type(int(type), length)
+    status = wrong_length                            ! a text or a type of the program has at least one byte
+    if (bytes == 0) return
     if (rank > 0 .and. c_associated(base)) then
       status = wrong_extent
       if (.not. present(extents)) return
