@@ -177,6 +177,7 @@ contains
       if (tries == 3) first = for_writing
       call open_file(name, first + flags, file)
       if (file >= 0 .or. action /= ' ' .or. last_error == 2 .or. last_error == 17) exit
+      if (last_error == 21 .and. flags /= 0) exit    ! a folder, which macOS would open for reading
     end do
     error = last_error
     if (file < 0) return
