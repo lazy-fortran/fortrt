@@ -1,7 +1,7 @@
 !> The parts of a real number: fraction, exponent, neighbours. For real32 only those stand here whose result depends on the kind.
 module fortrt_model
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64, iostat_end, iostat_eor
-  use, intrinsic :: iso_c_binding, only: c_ptr
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_long_double
   implicit none
   private
   public :: exponent_r8, fraction_r8, scale_r8, set_exponent_r8, spacing_r4, spacing_r8, rrspacing_r4, rrspacing_r8, nearest_r4, &
@@ -191,6 +191,7 @@ contains
     integer, intent(in), optional :: p, r, radix
     integer :: kind, digits, range, column
     integer, parameter :: kinds(4) = [4, 8, 10, 16], precisions(4) = [6, 15, 18, 33], ranges(4) = [37, 307, 4931, 4931]
+    logical, parameter :: has_kind_10 = c_long_double == 10          ! gfortran has it only where C does
     digits = 0
     range = 0
     if (present(p)) digits = p
@@ -203,6 +204,7 @@ contains
     end if
     if (kind < 0) return
     do column = 4, 1, -1
+      if (column == 3 .and. .not. has_kind_10) cycle
       if (precisions(column) >= digits .and. ranges(column) >= range) kind = kinds(column)
     end do
   end function selected_real_kind_any
