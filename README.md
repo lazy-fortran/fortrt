@@ -116,6 +116,10 @@ Each part first works and is then made fast.
    without a reason. Barriers work without a time limit. There is at most one thread per core. With one core a region runs in its caller.
 7. Variants for the vector instructions of each processor, generated in Fortran by [fortgen](https://github.com/lazy-fortran/fortgen) and
    [fortsym](https://github.com/lazy-fortran/fortsym), where a measurement shows a gain: search in texts, groups of digits, `matmul`, sums.
-8. GPUs, step G3 of [fortback](https://github.com/lazy-fortran/fortback/blob/main/PLAN.md#graphics-processors): list devices, place and copy memory, start a kernel, wait. One module above the library of
-   the GPU driver, which is a service on FortOS and the driver of the system on Linux. `do concurrent`, OpenMP `target` and `fortrt_openacc` call the same operations.
-   Done when a program that adds two arrays runs unchanged on both.
+8. GPUs, step G3 of [fortback](https://github.com/lazy-fortran/fortback/blob/main/PLAN.md#graphics-processors): list devices, place and copy memory, start a kernel, wait. `do concurrent`, OpenMP `target` and `fortrt_openacc` call the same operations. Three parts:
+   - the operations, without the name of a card or a system
+   - one file for each family of cards, which writes its commands: start of a kernel, copy, number at the end
+   - one adapter for each system, beside the present ones for files and clocks: memory that the GPU sees, submission, waiting. That for Linux uses the driver of the system.
+     The one for FortOS follows the description of its GPU service, sends messages and needs no source of FortOS.
+
+   Done when a program that adds two arrays runs on Linux, and the same operations pass with an adapter that only records what it gets.
