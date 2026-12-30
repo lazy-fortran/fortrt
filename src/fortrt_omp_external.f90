@@ -2,7 +2,7 @@
 !> takes them from the library of another compiler, which does not know the teams of fortrt_threads.
 module fortrt_omp_external
   use, intrinsic :: iso_fortran_env, only: real64
-  use fortrt_omp_lib
+  use, non_intrinsic :: fortrt_omp_lib
   implicit none
   private
 
