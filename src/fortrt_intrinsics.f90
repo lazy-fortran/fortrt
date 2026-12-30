@@ -189,7 +189,8 @@ contains
       else
         found = .false.
         do k = 1, len(set)
-          if (string(i:i) == set(k:k)) found = .true.
+          found = string(i:i) == set(k:k)
+          if (found) exit
         end do
       end if
       if (found .eqv. is_member) then
