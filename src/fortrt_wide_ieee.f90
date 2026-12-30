@@ -6,7 +6,7 @@ module fortrt_wide_ieee
   use fortrt_wide_functions, only: exponent_r16, scale_r16
   implicit none
   private
-  integer, parameter :: r16 = 16, r10 = 10
+  integer, parameter :: r16 = 16, r10 = selected_real_kind(18)         ! as in fortrt_wide_functions
   public :: ieee_class_r10, ieee_class_r16, ieee_value_r10, ieee_value_r16, ieee_is_normal_r10, ieee_is_normal_r16, &
             ieee_is_negative_r16, ieee_signbit_r16, ieee_copy_sign_r16, ieee_fma_r16, ieee_int_r16, ieee_is_finite_r16, &
             ieee_is_nan_r16, ieee_logb_r16, ieee_next_after_r10, ieee_next_after_r16, ieee_next_up_r10, ieee_next_up_r16, &
