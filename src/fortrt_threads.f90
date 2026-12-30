@@ -32,6 +32,7 @@ module fortrt_threads
     integer :: teams = 1, team = 0                   !! number of teams and of this one. One thread does the work of all, one after the other
     logical :: is_final = .false., is_task = .false.             !! the task that this thread works on
     integer :: depth = 0                             !! of tasks in each other
+    integer(int64) :: allocator = 1                  !! the usual one
   end type settings
 
   !> A loop or something else that the threads of a team divide among themselves

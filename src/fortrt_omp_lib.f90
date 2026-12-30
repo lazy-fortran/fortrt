@@ -1,8 +1,11 @@
 !> The module omp_lib. fortrt_threads has the teams. There are no other devices and one team of teams.
 module fortrt_omp_lib
   use, intrinsic :: iso_fortran_env, only: int8, int32, int64, real64
-  use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_size_t, c_associated, c_int, c_f_pointer
+  use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_size_t, c_associated, c_int, c_f_pointer, &
+                                         c_intptr_t, c_loc
   use fortrt_boxes, only: fortrt_take_memory, fortrt_give_memory, fortrt_copy_memory
+  use fortrt_stop, only: end_text
+  use fortrt_system, only: call_system
   use fortrt_clock, only: nanoseconds, steady_time
   use fortrt_threads, only: settings, setting, thread_number, team_size, team_level, active_level, number_at_level, &
                             size_at_level, processors, thread_limit, lock_word, unlock_word, try_word, region_key, &
@@ -13,8 +16,11 @@ module fortrt_omp_lib
              thread_limit, lock_word, unlock_word, try_word, region_key, loop_static, loop_auto, nest_record, find_nest
   private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
              fortrt_give_memory, &
-             nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, default_allocator, &
-             allocated_memory, alignment_of, is_there
+             nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, &
+             allocated_memory, is_there, c_intptr_t, c_loc, host_text, &
+             read_affinity_format, end_text, call_system, affinity_format, &
+             affinity_text, add_field, processor_list, decimal_text, hexadecimal_text, interop_status, property_names, &
+             host_device
 
   integer, parameter :: openmp_version = 202111
   integer, parameter :: omp_lock_kind = int32, omp_nest_lock_kind = int64, omp_sched_kind = int32
@@ -22,6 +28,7 @@ module fortrt_omp_lib
   integer, parameter :: omp_pause_resource_kind = int32, omp_depend_kind = 2*int64, omp_event_handle_kind = int64
   integer, parameter :: omp_allocator_handle_kind = int64, omp_alloctrait_key_kind = int32, omp_alloctrait_val_kind = int64
   integer, parameter :: omp_memspace_handle_kind = int64, omp_interop_kind = int64, omp_interop_fr_kind = int32
+  integer, parameter :: omp_interop_property_kind = int32, omp_interop_rc_kind = int32
 
   integer(omp_sched_kind), parameter :: omp_sched_static = 1, omp_sched_dynamic = 2, omp_sched_guided = 3, omp_sched_auto = 4
   integer(omp_proc_bind_kind), parameter :: omp_proc_bind_false = 0, omp_proc_bind_true = 1, omp_proc_bind_master = 2, &
@@ -33,20 +40,27 @@ module fortrt_omp_lib
   integer(omp_pause_resource_kind), parameter :: omp_pause_soft = 1, omp_pause_hard = 2
   integer(omp_allocator_handle_kind), parameter :: omp_null_allocator = 0, omp_default_mem_alloc = 1, &
     omp_large_cap_mem_alloc = 2, omp_const_mem_alloc = 3, omp_high_bw_mem_alloc = 4, omp_low_lat_mem_alloc = 5, &
-    omp_cgroup_mem_alloc = 6, omp_pteam_mem_alloc = 7, omp_thread_mem_alloc = 8
+    omp_cgroup_mem_alloc = 6, omp_pteam_mem_alloc = 7, omp_thread_mem_alloc = 8, &
+    ompx_gnu_pinned_mem_alloc = 200, ompx_gnu_managed_mem_alloc = 201
   integer(omp_memspace_handle_kind), parameter :: omp_default_mem_space = 0, omp_large_cap_mem_space = 1, &
-    omp_const_mem_space = 2, omp_high_bw_mem_space = 3, omp_low_lat_mem_space = 4
+    omp_const_mem_space = 2, omp_high_bw_mem_space = 3, omp_low_lat_mem_space = 4, ompx_gnu_managed_mem_space = 200
   integer(omp_alloctrait_key_kind), parameter :: omp_atk_sync_hint = 1, omp_atk_alignment = 2, omp_atk_access = 3, &
     omp_atk_pool_size = 4, omp_atk_fallback = 5, omp_atk_fb_data = 6, omp_atk_pinned = 7, omp_atk_partition = 8
   integer(omp_alloctrait_val_kind), parameter :: omp_atv_default = -1, omp_atv_false = 0, omp_atv_true = 1, &
-    omp_atv_contended = 3, omp_atv_uncontended = 4, omp_atv_serialized = 5, omp_atv_private = 6, omp_atv_all = 7, &
-    omp_atv_thread = 8, omp_atv_pteam = 9, omp_atv_cgroup = 10, omp_atv_default_mem_fb = 11, omp_atv_null_fb = 12, &
+    omp_atv_contended = 3, omp_atv_uncontended = 4, omp_atv_serialized = 5, omp_atv_sequential = 5, omp_atv_private = 6, &
+    omp_atv_all = 7, omp_atv_thread = 8, omp_atv_pteam = 9, omp_atv_cgroup = 10, &
+    omp_atv_default_mem_fb = 11, omp_atv_null_fb = 12, &
     omp_atv_abort_fb = 13, omp_atv_allocator_fb = 14, omp_atv_environment = 15, omp_atv_nearest = 16, &
     omp_atv_blocked = 17, omp_atv_interleaved = 18
   integer, parameter :: omp_initial_device = -1, omp_default_device = -5, omp_invalid_device = -4
   integer(omp_interop_kind), parameter :: omp_interop_none = 0
   integer(omp_interop_fr_kind), parameter :: omp_ifr_cuda = 1, omp_ifr_cuda_driver = 2, omp_ifr_opencl = 3, omp_ifr_sycl = 4, &
     omp_ifr_hip = 5, omp_ifr_level_zero = 6, omp_ifr_hsa = 7, omp_ifr_last = 7
+  integer(omp_interop_property_kind), parameter :: omp_ipr_fr_id = -1, omp_ipr_fr_name = -2, omp_ipr_vendor = -3, &
+    omp_ipr_vendor_name = -4, omp_ipr_device_num = -5, omp_ipr_platform = -6, omp_ipr_device = -7, &
+    omp_ipr_device_context = -8, omp_ipr_targetsync = -9, omp_ipr_first = omp_ipr_targetsync
+  integer(omp_interop_rc_kind), parameter :: omp_irc_no_value = 1, omp_irc_success = 0, omp_irc_empty = -1, &
+    omp_irc_out_of_range = -2, omp_irc_type_int = -3, omp_irc_type_ptr = -4, omp_irc_type_str = -5, omp_irc_other = -6
 
   type :: omp_alloctrait
     integer(omp_alloctrait_key_kind) :: key
@@ -69,6 +83,45 @@ module fortrt_omp_lib
     module procedure omp_set_num_threads_4, omp_set_num_threads_8
   end interface omp_set_num_threads
 
+  interface omp_set_num_teams
+    module procedure omp_set_num_teams_4, omp_set_num_teams_8
+  end interface omp_set_num_teams
+  interface omp_set_default_device
+    module procedure omp_set_default_device_4, omp_set_default_device_8
+  end interface omp_set_default_device
+  interface omp_set_teams_thread_limit
+    module procedure omp_set_teams_thread_limit_4, omp_set_teams_thread_limit_8
+  end interface omp_set_teams_thread_limit
+  interface omp_set_max_active_levels
+    module procedure omp_set_max_active_levels_4, omp_set_max_active_levels_8
+  end interface omp_set_max_active_levels
+  interface omp_set_schedule
+    module procedure omp_set_schedule_4, omp_set_schedule_8
+  end interface omp_set_schedule
+  interface omp_get_schedule
+    module procedure omp_get_schedule_4, omp_get_schedule_8
+  end interface omp_get_schedule
+  interface omp_get_place_num_procs
+    module procedure omp_get_place_num_procs_4, omp_get_place_num_procs_8
+  end interface omp_get_place_num_procs
+  interface omp_get_place_proc_ids
+    module procedure omp_get_place_proc_ids_4, omp_get_place_proc_ids_8
+  end interface omp_get_place_proc_ids
+  interface omp_get_partition_place_nums
+    module procedure omp_get_partition_place_nums_4, omp_get_partition_place_nums_8
+  end interface omp_get_partition_place_nums
+  interface omp_get_uid_from_device
+    module procedure omp_get_uid_from_device_4, omp_get_uid_from_device_8
+  end interface omp_get_uid_from_device
+  interface omp_display_env
+    module procedure omp_display_env_4, omp_display_env_8
+  end interface omp_display_env
+
+  character(len=:), allocatable, target :: affinity_format      !! not given: the usual one
+  character(len=18), target :: host_device = 'OMP_INITIAL_DEVICE'
+  character(len=14), target :: property_names(-9:-1) = ['targetsync    ', 'device_context', 'device        ', 'platform      ', &
+                       'device_num    ', 'vendor_name   ', 'vendor        ', 'fr_name       ', 'fr_id         ']
+
   !> A lock that a thread can set again while it has it. The variable of the program has its address
   type :: nest_record
     integer(int32) :: word = 0
@@ -76,8 +129,21 @@ module fortrt_omp_lib
     integer(int64) :: owner = 0
   end type nest_record
 
-  integer(omp_allocator_handle_kind) :: default_allocator = omp_default_mem_alloc
+  type :: allocator_record
+    integer(int64) :: alignment = 16, pool = huge(0_int64), used = 0, fallback = omp_atv_default_mem_fb
+    integer(int64) :: next = omp_default_mem_alloc
+    integer(int32) :: word = 0
+  end type allocator_record
+  integer(int64), parameter :: predefined_allocators = 1000    ! greater numbers are addresses of records
   integer :: teams = 0, team_threads = 0, device = 0
+
+  interface
+    subroutine fortrt_lock_library()
+    end subroutine fortrt_lock_library
+    subroutine fortrt_unlock_library()
+    end subroutine fortrt_unlock_library
+  end interface
+  private :: fortrt_lock_library, fortrt_unlock_library
 
 contains
 
@@ -177,34 +243,53 @@ contains
     omp_get_cancellation = .false.
   end function omp_get_cancellation
 
-  subroutine omp_set_schedule(kind, chunk_size)
+  subroutine omp_set_schedule_4(kind, chunk_size)
     integer(omp_sched_kind), intent(in) :: kind
-    integer, intent(in) :: chunk_size
+    integer(int32), intent(in) :: chunk_size
     type(settings), pointer :: set
     set => setting()
     set%schedule = min(max(int(kind), loop_static), loop_auto)
     set%chunk = max(chunk_size, 0)
-  end subroutine omp_set_schedule
+  end subroutine omp_set_schedule_4
 
-  subroutine omp_get_schedule(kind, chunk_size)
+  subroutine omp_get_schedule_4(kind, chunk_size)
     integer(omp_sched_kind), intent(out) :: kind
-    integer, intent(out) :: chunk_size
+    integer(int32), intent(out) :: chunk_size
     type(settings), pointer :: set
     set => setting()
     kind = int(set%schedule, omp_sched_kind)
     chunk_size = set%chunk
-  end subroutine omp_get_schedule
+  end subroutine omp_get_schedule_4
+
+  subroutine omp_set_schedule_8(kind, chunk_size)
+    integer(omp_sched_kind), intent(in) :: kind
+    integer(int64), intent(in) :: chunk_size
+    call omp_set_schedule_4(kind, int(chunk_size, int32))
+  end subroutine omp_set_schedule_8
+
+  subroutine omp_get_schedule_8(kind, chunk_size)
+    integer(omp_sched_kind), intent(out) :: kind
+    integer(int64), intent(out) :: chunk_size
+    integer(int32) :: size
+    call omp_get_schedule_4(kind, size)
+    chunk_size = size
+  end subroutine omp_get_schedule_8
 
   integer function omp_get_supported_active_levels()
     omp_get_supported_active_levels = thread_limit
   end function omp_get_supported_active_levels
 
-  subroutine omp_set_max_active_levels(max_levels)
-    integer, intent(in) :: max_levels
+  subroutine omp_set_max_active_levels_4(max_levels)
+    integer(int32), intent(in) :: max_levels
     type(settings), pointer :: set
     set => setting()
     if (max_levels >= 0) set%levels = min(max_levels, thread_limit)
-  end subroutine omp_set_max_active_levels
+  end subroutine omp_set_max_active_levels_4
+
+  subroutine omp_set_max_active_levels_8(max_levels)
+    integer(int64), intent(in) :: max_levels
+    call omp_set_max_active_levels_4(int(max_levels, int32))
+  end subroutine omp_set_max_active_levels_8
 
   integer function omp_get_max_active_levels()
     type(settings), pointer :: set
@@ -254,11 +339,39 @@ contains
     omp_get_place_num = -1
   end function omp_get_place_num
 
-  integer function omp_get_place_num_procs(place_num)
-    integer, intent(in) :: place_num
-    omp_get_place_num_procs = min(place_num, 0)
-    omp_get_place_num_procs = 0
-  end function omp_get_place_num_procs
+  integer function omp_get_place_num_procs_4(place_num)
+    integer(int32), intent(in) :: place_num
+    omp_get_place_num_procs_4 = min(place_num, 0)
+    omp_get_place_num_procs_4 = 0
+  end function omp_get_place_num_procs_4
+
+  integer function omp_get_place_num_procs_8(place_num)
+    integer(int64), intent(in) :: place_num
+    omp_get_place_num_procs_8 = omp_get_place_num_procs_4(int(place_num, int32))
+  end function omp_get_place_num_procs_8
+
+  !> There are no places, so nothing is stored
+  subroutine omp_get_place_proc_ids_4(place_num, ids)
+    integer(int32), intent(in) :: place_num
+    integer(int32), intent(inout) :: ids(*)
+    if (place_num < 0) ids(1:0) = 0
+  end subroutine omp_get_place_proc_ids_4
+
+  subroutine omp_get_place_proc_ids_8(place_num, ids)
+    integer(int64), intent(in) :: place_num
+    integer(int64), intent(inout) :: ids(*)
+    if (place_num < 0) ids(1:0) = 0
+  end subroutine omp_get_place_proc_ids_8
+
+  subroutine omp_get_partition_place_nums_4(place_nums)
+    integer(int32), intent(inout) :: place_nums(*)
+    place_nums(1:0) = 0
+  end subroutine omp_get_partition_place_nums_4
+
+  subroutine omp_get_partition_place_nums_8(place_nums)
+    integer(int64), intent(inout) :: place_nums(*)
+    place_nums(1:0) = 0
+  end subroutine omp_get_partition_place_nums_8
 
   integer function omp_get_partition_num_places()
     omp_get_partition_num_places = 0
@@ -278,19 +391,29 @@ contains
     omp_get_team_num = set%team
   end function omp_get_team_num
 
-  subroutine omp_set_num_teams(num_teams)
-    integer, intent(in) :: num_teams
+  subroutine omp_set_num_teams_4(num_teams)
+    integer(int32), intent(in) :: num_teams
     if (num_teams >= 0) teams = num_teams
-  end subroutine omp_set_num_teams
+  end subroutine omp_set_num_teams_4
+
+  subroutine omp_set_num_teams_8(num_teams)
+    integer(int64), intent(in) :: num_teams
+    call omp_set_num_teams_4(int(num_teams, int32))
+  end subroutine omp_set_num_teams_8
 
   integer function omp_get_max_teams()
     omp_get_max_teams = teams
   end function omp_get_max_teams
 
-  subroutine omp_set_teams_thread_limit(thread_limit)
-    integer, intent(in) :: thread_limit
+  subroutine omp_set_teams_thread_limit_4(thread_limit)
+    integer(int32), intent(in) :: thread_limit
     if (thread_limit >= 0) team_threads = thread_limit
-  end subroutine omp_set_teams_thread_limit
+  end subroutine omp_set_teams_thread_limit_4
+
+  subroutine omp_set_teams_thread_limit_8(thread_limit)
+    integer(int64), intent(in) :: thread_limit
+    call omp_set_teams_thread_limit_4(int(thread_limit, int32))
+  end subroutine omp_set_teams_thread_limit_8
 
   integer function omp_get_teams_thread_limit()
     omp_get_teams_thread_limit = team_threads
@@ -310,10 +433,15 @@ contains
     omp_get_device_num = 0
   end function omp_get_device_num
 
-  subroutine omp_set_default_device(device_num)
-    integer, intent(in) :: device_num
-    device = device_num
-  end subroutine omp_set_default_device
+  subroutine omp_set_default_device_4(device_num)
+    integer(int32), intent(in) :: device_num
+    if (device_num /= omp_default_device) device = device_num
+  end subroutine omp_set_default_device_4
+
+  subroutine omp_set_default_device_8(device_num)
+    integer(int64), intent(in) :: device_num
+    call omp_set_default_device_4(int(device_num, int32))
+  end subroutine omp_set_default_device_8
 
   integer function omp_get_default_device()
     omp_get_default_device = device
@@ -441,23 +569,51 @@ contains
     omp_get_wtick = 1.0e-9_real64
   end function omp_get_wtick
 
-  ! memory: any alignment, and in front of it its first address and the number of bytes
+  ! memory: any alignment, and in front of it its first address, the number of bytes, the allocator and the size
 
-  function allocated_memory(alignment, bytes, is_clear) result(ptr)
+  function allocated_memory(alignment, bytes, allocator, is_clear) result(ptr)
     integer(int64), intent(in) :: alignment, bytes
+    integer(omp_allocator_handle_kind), intent(in) :: allocator
     logical, intent(in) :: is_clear
     type(c_ptr) :: ptr
+    type(allocator_record), pointer :: one
     integer(int64), pointer :: head(:)
     integer(int8), pointer :: content(:)
-    integer(int64) :: address, all, start
+    integer(int64) :: address, all, start, needed
+    integer(omp_allocator_handle_kind) :: from
+    logical :: fits
     ptr = c_null_ptr
     if (bytes <= 0) return
-    all = bytes + 16 + max(alignment, 16_int64)
+    from = allocator
+    if (from == omp_null_allocator) from = omp_get_default_allocator()
+    needed = max(alignment, 16_int64)
+    do while (from > predefined_allocators)
+      call c_f_pointer(transfer(from, ptr), one)
+      call lock_word(one%word)
+      fits = bytes <= one%pool - one%used
+      if (fits) one%used = one%used + bytes
+      call unlock_word(one%word)
+      if (fits) then
+        needed = max(needed, one%alignment)
+        exit
+      end if
+      select case (one%fallback)
+      case (omp_atv_null_fb)
+        return
+      case (omp_atv_abort_fb)
+        error stop 'no memory in the pool of the allocator'
+      case (omp_atv_allocator_fb)
+        from = one%next
+      case default
+        from = omp_default_mem_alloc
+      end select
+    end do
+    all = bytes + 32 + needed
     call fortrt_take_memory(all, start)
-    address = start + 16
-    address = address + modulo(-address, max(alignment, 16_int64))
-    call c_f_pointer(transfer(address - 16, ptr), head, [2])
-    head = [start, all]
+    address = start + 32
+    address = address + modulo(-address, needed)
+    call c_f_pointer(transfer(address - 32, ptr), head, [4])
+    head = [start, all, int(from, int64), bytes]
     ptr = transfer(address, ptr)
     if (.not. is_clear) return
     call c_f_pointer(ptr, content, [bytes])
@@ -467,85 +623,130 @@ contains
   type(c_ptr) function omp_alloc(size, allocator) bind(c)
     integer(c_size_t), value :: size
     integer(omp_allocator_handle_kind), value :: allocator
-    omp_alloc = allocated_memory(alignment_of(allocator), size, .false.)
+    omp_alloc = allocated_memory(16_int64, size, allocator, .false.)
   end function omp_alloc
 
   type(c_ptr) function omp_aligned_alloc(alignment, size, allocator) bind(c)
     integer(c_size_t), value :: alignment, size
     integer(omp_allocator_handle_kind), value :: allocator
-    omp_aligned_alloc = allocated_memory(max(alignment, alignment_of(allocator)), size, .false.)
+    omp_aligned_alloc = allocated_memory(alignment, size, allocator, .false.)
   end function omp_aligned_alloc
 
   type(c_ptr) function omp_calloc(nmemb, size, allocator) bind(c)
     integer(c_size_t), value :: nmemb, size
     integer(omp_allocator_handle_kind), value :: allocator
-    omp_calloc = allocated_memory(alignment_of(allocator), nmemb*size, .true.)
+    omp_calloc = omp_aligned_calloc(16_c_size_t, nmemb, size, allocator)
   end function omp_calloc
 
   type(c_ptr) function omp_aligned_calloc(alignment, nmemb, size, allocator) bind(c)
     integer(c_size_t), value :: alignment, nmemb, size
     integer(omp_allocator_handle_kind), value :: allocator
-    omp_aligned_calloc = allocated_memory(max(alignment, alignment_of(allocator)), nmemb*size, .true.)
+    omp_aligned_calloc = c_null_ptr
+    if (size <= 0 .or. nmemb <= 0) return
+    if (nmemb > huge(size)/2/size) return
+    omp_aligned_calloc = allocated_memory(alignment, nmemb*size, allocator, .true.)
   end function omp_aligned_calloc
 
   type(c_ptr) function omp_realloc(ptr, size, allocator, free_allocator) bind(c)
     type(c_ptr), value :: ptr
     integer(c_size_t), value :: size
     integer(omp_allocator_handle_kind), value :: allocator, free_allocator
+    integer(omp_allocator_handle_kind) :: next
     integer(int64), pointer :: head(:)
     integer(int64) :: from, to
-    omp_realloc = omp_alloc(size, allocator)
-    if (.not. c_associated(ptr)) return
+    next = allocator
+    if (next == omp_null_allocator) next = free_allocator
+    if (.not. c_associated(ptr)) then
+      omp_realloc = omp_alloc(size, next)
+      return
+    end if
     from = transfer(ptr, from)
+    call c_f_pointer(transfer(from - 32, ptr), head, [4])
+    if (next == omp_null_allocator) next = head(3)
+    if (next == head(3)) call use_pool(next, -head(4))
+    omp_realloc = omp_alloc(size, next)
+    if (next == head(3)) call use_pool(next, head(4))
     if (c_associated(omp_realloc)) then
       to = transfer(omp_realloc, to)
-      call c_f_pointer(transfer(from - 16, ptr), head, [2])
-      call fortrt_copy_memory(to, from, min(size, head(1) + head(2) - from))
+      call fortrt_copy_memory(to, from, min(size, head(4)))
+    else if (size > 0) then
+      return
     end if
     call omp_free(transfer(from, ptr), free_allocator)
   end function omp_realloc
+
+  subroutine use_pool(allocator, bytes)
+    integer(int64), intent(in) :: allocator, bytes
+    type(allocator_record), pointer :: one
+    if (allocator <= predefined_allocators) return
+    call c_f_pointer(transfer(allocator, c_null_ptr), one)
+    call lock_word(one%word)
+    one%used = one%used + bytes
+    call unlock_word(one%word)
+  end subroutine use_pool
 
   subroutine omp_free(ptr, allocator) bind(c)
     type(c_ptr), value :: ptr
     integer(omp_allocator_handle_kind), value :: allocator
     integer(int64), pointer :: head(:)
     if (.not. c_associated(ptr) .or. allocator < 0) return
-    call c_f_pointer(transfer(transfer(ptr, 0_int64) - 16, ptr), head, [2])
+    call c_f_pointer(transfer(transfer(ptr, 0_int64) - 32, ptr), head, [4])
+    call use_pool(head(3), -head(4))
     call fortrt_give_memory(head(2), head(1))
   end subroutine omp_free
 
-  function alignment_of(allocator) result(alignment)
-    integer(omp_allocator_handle_kind), intent(in) :: allocator
-    integer(int64) :: alignment
-    alignment = 16
-    if (allocator > 1000) alignment = allocator - 1000
-  end function alignment_of
-
-  !> The number of an allocator with traits only has its alignment
+  !> The number of an allocator with traits is the address of its record
   integer(omp_allocator_handle_kind) function omp_init_allocator(memspace, ntraits, traits)
     integer(omp_memspace_handle_kind), intent(in) :: memspace
     integer, intent(in) :: ntraits
     type(omp_alloctrait), intent(in) :: traits(*)
+    type(allocator_record), pointer :: one
+    type(allocator_record) :: new
+    integer(int64) :: value
     integer :: i
-    omp_init_allocator = 1016
-    if (memspace < 0) omp_init_allocator = omp_null_allocator
+    omp_init_allocator = omp_null_allocator
+    if (memspace < 0) return
     do i = 1, ntraits
-      if (traits(i)%key == omp_atk_alignment) omp_init_allocator = 1000 + max(traits(i)%value, 16_omp_alloctrait_val_kind)
+      value = traits(i)%value
+      if (value == omp_atv_default .and. traits(i)%key /= omp_atk_fb_data) cycle
+      select case (traits(i)%key)
+      case (omp_atk_alignment)
+        if (value <= 0 .or. iand(value, value - 1) /= 0) return
+        new%alignment = max(value, 16_int64)
+      case (omp_atk_pool_size)
+        new%pool = value
+      case (omp_atk_fallback)
+        if (value < omp_atv_default_mem_fb .or. value > omp_atv_allocator_fb) return
+        new%fallback = value
+      case (omp_atk_fb_data)
+        new%next = value
+      end select
     end do
+    allocate (one)
+    one = new
+    omp_init_allocator = transfer(c_loc(one), omp_init_allocator)
   end function omp_init_allocator
 
   subroutine omp_destroy_allocator(allocator)
     integer(omp_allocator_handle_kind), intent(in) :: allocator
-    if (allocator == default_allocator) default_allocator = omp_default_mem_alloc
+    type(allocator_record), pointer :: one
+    if (allocator == omp_get_default_allocator()) call omp_set_default_allocator(omp_default_mem_alloc)
+    if (allocator <= predefined_allocators) return
+    call c_f_pointer(transfer(allocator, c_null_ptr), one)
+    deallocate (one)
   end subroutine omp_destroy_allocator
 
   subroutine omp_set_default_allocator(allocator)
     integer(omp_allocator_handle_kind), intent(in) :: allocator
-    default_allocator = allocator
+    type(settings), pointer :: set
+    set => setting()
+    set%allocator = allocator
   end subroutine omp_set_default_allocator
 
   integer(omp_allocator_handle_kind) function omp_get_default_allocator()
-    omp_get_default_allocator = default_allocator
+    type(settings), pointer :: set
+    set => setting()
+    omp_get_default_allocator = set%allocator
   end function omp_get_default_allocator
 
   !> A task is complete when it has run, so nothing waits for the event
@@ -565,7 +766,7 @@ contains
     integer(c_size_t), value :: size
     integer(c_int), value :: device_num
     omp_target_alloc = c_null_ptr
-    if (is_there(device_num)) omp_target_alloc = allocated_memory(16_int64, size, .false.)
+    if (is_there(device_num)) omp_target_alloc = allocated_memory(16_int64, size, omp_default_mem_alloc, .false.)
   end function omp_target_alloc
 
   subroutine omp_target_free(device_ptr, device_num) bind(c)
@@ -661,7 +862,7 @@ contains
     omp_target_memset = ptr
     if (.not. c_associated(ptr) .or. .not. is_there(device_num)) return
     call c_f_pointer(ptr, content, [count])
-    content = transfer(val, content, 1)
+    content = transfer(val, 0_int8)
   end function omp_target_memset
 
   type(c_ptr) function omp_target_memset_async(ptr, val, count, device_num, depobj_count, depobj_list) bind(c)
@@ -702,5 +903,324 @@ contains
     omp_get_mapped_ptr = c_null_ptr
     if (is_there(device_num)) omp_get_mapped_ptr = ptr
   end function omp_get_mapped_ptr
+
+  ! ------ Affinity: threads are not bound to processors
+
+  subroutine omp_set_affinity_format(format)
+    character(len=*), intent(in) :: format
+    affinity_format = format
+  end subroutine omp_set_affinity_format
+
+  integer function omp_get_affinity_format(buffer)
+    character(len=*), intent(out) :: buffer
+    if (.not. allocated(affinity_format)) call read_affinity_format()
+    buffer = affinity_format
+    omp_get_affinity_format = len(affinity_format)
+  end function omp_get_affinity_format
+
+  subroutine read_affinity_format()
+    integer :: length, status
+    call get_environment_variable('OMP_AFFINITY_FORMAT', length=length, status=status)
+    if (status /= 0) then
+      affinity_format = 'level %L thread %i affinity %A'
+      return
+    end if
+    allocate (character(len=length) :: affinity_format)
+    call get_environment_variable('OMP_AFFINITY_FORMAT', affinity_format)
+  end subroutine read_affinity_format
+
+  subroutine omp_display_affinity(format)
+    character(len=*), intent(in) :: format
+    character(len=:), allocatable :: text
+    text = affinity_text(format)
+    call fortrt_lock_library()
+    call end_text(text)
+    call fortrt_unlock_library()
+  end subroutine omp_display_affinity
+
+  integer function omp_capture_affinity(buffer, format)
+    character(len=*), intent(out) :: buffer
+    character(len=*), intent(in) :: format
+    character(len=:), allocatable :: text
+    text = affinity_text(format)
+    buffer = text
+    omp_capture_affinity = len(text)
+  end function omp_capture_affinity
+
+  !> %0.5L and %0.5{nesting_level}: at least 5 characters, with zeros, at the right. Without the point they stand at the left
+  function affinity_text(given) result(text)
+    character(len=*), intent(in) :: given
+    character(len=:), allocatable :: text, format, name
+    integer :: i, width, last
+    logical :: has_zeros, is_right
+    if (.not. allocated(affinity_format)) call read_affinity_format()
+    format = given
+    if (len(given) == 0) format = affinity_format
+    text = ''
+    i = 1
+    do while (i <= len(format))
+      if (format(i:i) /= '%' .or. i == len(format)) then
+        text = text//format(i:i)
+        i = i + 1
+        cycle
+      end if
+      i = i + 1
+      if (format(i:i) == '%') then
+        text = text//'%'
+        i = i + 1
+        cycle
+      end if
+      has_zeros = format(i:i) == '0'
+      if (has_zeros) i = i + 1
+      is_right = .false.
+      if (i <= len(format)) is_right = format(i:i) == '.'
+      if (is_right) i = i + 1
+      width = 0
+      do while (i <= len(format))
+        if (format(i:i) < '0' .or. format(i:i) > '9') exit
+        width = min(10*width + iachar(format(i:i)) - 48, 10000)
+        i = i + 1
+      end do
+      if (i > len(format)) return
+      name = format(i:i)
+      if (name == '{') then
+        last = index(format(i:), '}')
+        if (last == 0) return
+        name = format(i + 1:i + last - 2)
+        i = i + last - 1
+      end if
+      i = i + 1
+      call add_field(text, name, width, has_zeros, is_right)
+    end do
+  end function affinity_text
+
+  subroutine add_field(text, name, width, has_zeros, is_right)
+    character(len=:), allocatable, intent(inout) :: text
+    character(len=*), intent(in) :: name
+    integer, intent(in) :: width
+    logical, intent(in) :: has_zeros, is_right
+    character(len=:), allocatable :: value
+    integer(int64) :: number
+    integer :: rest, sign
+    logical :: is_number
+    is_number = .true.
+    select case (name)
+    case ('t', 'team_num')
+      value = decimal_text(omp_get_team_num())
+    case ('T', 'num_teams')
+      value = decimal_text(omp_get_num_teams())
+    case ('L', 'nesting_level')
+      value = decimal_text(omp_get_level())
+    case ('n', 'thread_num')
+      value = decimal_text(omp_get_thread_num())
+    case ('N', 'num_threads')
+      value = decimal_text(omp_get_num_threads())
+    case ('a', 'ancestor_tnum')
+      value = decimal_text(omp_get_ancestor_thread_num_4(omp_get_level() - 1))
+    case ('H', 'host')
+      value = host_text()
+      is_number = .false.
+    case ('P', 'process_id')
+      call call_system(39_int64, 0_int64, 0_int64, 0_int64, number)
+      value = decimal_text(int(number))
+    case ('i', 'native_thread_id')
+      call call_system(186_int64, 0_int64, 0_int64, 0_int64, number)
+      value = '0x'//hexadecimal_text(number)
+    case ('A', 'thread_affinity')
+      value = processor_list()
+      is_number = .false.
+    case default
+      value = 'undefined'
+      is_number = .false.
+    end select
+    rest = max(width - len(value), 0)
+    if (has_zeros .and. is_right .and. is_number) then
+      sign = 0
+      if (value(1:1) == '-') sign = 1
+      if (value(1:min(len(value), 2)) == '0x') sign = 2
+      text = text//value(1:sign)//repeat('0', rest)//value(sign + 1:)
+    else if (is_right) then
+      text = text//repeat(' ', rest)//value
+    else
+      text = text//value//repeat(' ', rest)
+    end if
+  end subroutine add_field
+
+  function decimal_text(number) result(text)
+    integer, intent(in) :: number
+    character(len=:), allocatable :: text
+    character(len=12) :: digits
+    write (digits, '(i0)') number
+    text = trim(digits)
+  end function decimal_text
+
+  function hexadecimal_text(number) result(text)
+    integer(int64), intent(in) :: number
+    character(len=:), allocatable :: text
+    character(len=16) :: digits
+    write (digits, '(z0)') number
+    text = trim(digits)
+  end function hexadecimal_text
+
+  function host_text() result(text)
+    character(len=:), allocatable :: text
+    character(len=390), target :: names              ! system, host and others, each with 65 characters
+    integer(int64) :: status
+    integer :: length
+    names = ' '
+    call call_system(63_int64, transfer(c_loc(names), 0_int64), 0_int64, 0_int64, status)
+    text = 'node'
+    if (status /= 0) return
+    length = index(names(66:130), achar(0)) - 1
+    if (length > 0) text = names(66:65 + length)
+  end function host_text
+
+  function processor_list() result(text)             ! 0-3,8: those on which the system lets the thread run
+    character(len=:), allocatable :: text
+    integer(int64), target :: bits(16)
+    integer(int64) :: status
+    integer :: i, first
+    logical :: is_set
+    bits = 0
+    call call_system(204_int64, 0_int64, 128_int64, transfer(c_loc(bits), 0_int64), status)
+    text = ''
+    first = -1
+    do i = 0, 1024
+      is_set = .false.
+      if (i < 1024) is_set = btest(bits(i/64 + 1), mod(i, 64))
+      if (is_set .and. first < 0) first = i
+      if (is_set .or. first < 0) cycle
+      if (len(text) > 0) text = text//','
+      text = text//decimal_text(first)
+      if (i - 1 > first) text = text//'-'//decimal_text(i - 1)
+      first = -1
+    end do
+  end function processor_list
+
+  subroutine omp_display_env_4(verbose)
+    logical(4), intent(in) :: verbose
+    character(len=5) :: answer
+    type(settings), pointer :: set
+    set => setting()
+    call end_text('')
+    call end_text('OPENMP DISPLAY ENVIRONMENT BEGIN')
+    call end_text('  _OPENMP = '''//decimal_text(openmp_version)//'''')
+    answer = merge('TRUE ', 'FALSE', set%dynamic)
+    call end_text('  [host] OMP_DYNAMIC = '''//trim(answer)//'''')
+    call end_text('  [host] OMP_NUM_THREADS = '''//decimal_text(omp_get_max_threads())//'''')
+    call end_text('  [host] OMP_THREAD_LIMIT = '''//decimal_text(omp_get_thread_limit())//'''')
+    call end_text('  [host] OMP_MAX_ACTIVE_LEVELS = '''//decimal_text(omp_get_max_active_levels())//'''')
+    call end_text('  [host] OMP_NUM_TEAMS = '''//decimal_text(omp_get_max_teams())//'''')
+    if (verbose) call end_text('  [host] OMP_PROC_BIND = ''FALSE''')
+    call end_text('OPENMP DISPLAY ENVIRONMENT END')
+  end subroutine omp_display_env_4
+
+  subroutine omp_display_env_8(verbose)
+    logical(8), intent(in) :: verbose
+    call omp_display_env_4(logical(verbose, 4))
+  end subroutine omp_display_env_8
+
+  integer function omp_get_max_task_priority()
+    omp_get_max_task_priority = 0
+  end function omp_get_max_task_priority
+
+  ! ------ The name of a device. The only one is that of the program
+
+  function omp_get_uid_from_device_4(device_num) result(uid)
+    integer(int32), intent(in) :: device_num
+    character(len=:), pointer :: uid
+    integer :: number
+    uid => null()
+    number = device_num
+    if (number == omp_default_device) number = device
+    if (number == omp_initial_device .or. number == 0) uid => host_device
+  end function omp_get_uid_from_device_4
+
+  function omp_get_uid_from_device_8(device_num) result(uid)
+    integer(int64), intent(in) :: device_num
+    character(len=:), pointer :: uid
+    uid => omp_get_uid_from_device_4(int(device_num, int32))
+  end function omp_get_uid_from_device_8
+
+  integer(c_int) function omp_get_device_from_uid(uid)
+    character(len=*), intent(in) :: uid
+    omp_get_device_from_uid = omp_invalid_device
+    if (uid == host_device .and. len(uid) == len(host_device)) omp_get_device_from_uid = omp_initial_device
+  end function omp_get_device_from_uid
+
+  ! ------ Objects for other systems: there are none, so every one is omp_interop_none
+
+  integer(c_int) function omp_get_num_interop_properties(interop)
+    integer(omp_interop_kind), value :: interop
+    omp_get_num_interop_properties = int(0*interop)
+  end function omp_get_num_interop_properties
+
+  function interop_status(property_id) result(status)
+    integer(omp_interop_property_kind), intent(in) :: property_id
+    integer(omp_interop_rc_kind) :: status
+    status = omp_irc_empty
+    if (property_id < omp_ipr_first .or. property_id >= 0) status = omp_irc_out_of_range
+  end function interop_status
+
+  integer(c_intptr_t) function omp_get_interop_int(interop, property_id, ret_code)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_property_kind), value :: property_id
+    integer(omp_interop_rc_kind), intent(out), optional :: ret_code
+    omp_get_interop_int = 0*interop
+    if (present(ret_code)) ret_code = interop_status(property_id)
+  end function omp_get_interop_int
+
+  type(c_ptr) function omp_get_interop_ptr(interop, property_id, ret_code)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_property_kind), value :: property_id
+    integer(omp_interop_rc_kind), intent(out), optional :: ret_code
+    omp_get_interop_ptr = c_null_ptr
+    if (interop < 0) return
+    if (present(ret_code)) ret_code = interop_status(property_id)
+  end function omp_get_interop_ptr
+
+  function omp_get_interop_str(interop, property_id, ret_code) result(text)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_property_kind), value :: property_id
+    integer(omp_interop_rc_kind), intent(out), optional :: ret_code
+    character(len=:), pointer :: text
+    text => null()
+    if (interop < 0) return
+    if (present(ret_code)) ret_code = interop_status(property_id)
+  end function omp_get_interop_str
+
+  function omp_get_interop_name(interop, property_id) result(text)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_property_kind), value :: property_id
+    character(len=:), pointer :: text
+    text => null()
+    if (interop < 0 .or. property_id < omp_ipr_first .or. property_id >= 0) return
+    text => property_names(property_id)(1:len_trim(property_names(property_id)))
+  end function omp_get_interop_name
+
+  function omp_get_interop_type_desc(interop, property_id) result(text)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_property_kind), value :: property_id
+    character(len=:), pointer :: text
+    text => null()
+    if (interop < 0 .or. property_id < omp_ipr_first) return
+  end function omp_get_interop_type_desc
+
+  function omp_get_interop_rc_desc(interop, ret_code) result(text)
+    integer(omp_interop_kind), value :: interop
+    integer(omp_interop_rc_kind), value :: ret_code
+    character(len=:), pointer :: text
+    character(len=61), target, save :: words(-5:1) = [ &
+      'property type is string                                      ', &
+      'property type is pointer                                     ', &
+      'property type is integer                                     ', &
+      'property ID is out of range                                  ', &
+      'provided interoperability object is equal to omp_interop_none', &
+      'successful                                                   ', &
+      'no meaningful value available                                ']
+    text => null()
+    if (interop < 0 .or. ret_code < omp_irc_type_str .or. ret_code > omp_irc_no_value) return
+    text => words(ret_code)(1:len_trim(words(ret_code)))
+  end function omp_get_interop_rc_desc
 
 end module fortrt_omp_lib
