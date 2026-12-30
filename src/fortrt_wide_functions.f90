@@ -5,7 +5,7 @@ module fortrt_wide_functions
   use fortrt_mathematics, only: atan_r8
   implicit none
   private
-  integer, parameter :: r16 = 16, r10 = 10
+  integer, parameter :: r16 = 16, r10 = selected_real_kind(18)         ! 10, or 16 where gfortran has no kind 10, as on ARM
   public :: exp_r16, log_r16, log10_r16, sin_r16, cos_r16, tan_r16, cotan_r16, asin_r16, acos_r16, atan_r16, atan2_r16, &
             sinh_r16, cosh_r16, tanh_r16, asinh_r16, acosh_r16, atanh_r16, hypot_r16, power_r16_i8, power_r16_r16, &
             gamma_r16, log_gamma_r16, erf_r16, erfc_r16, power_i16_i8, power_u16_u16, power_u8_u16, &
