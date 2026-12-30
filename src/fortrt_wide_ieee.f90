@@ -162,17 +162,25 @@ contains
 
   elemental function ieee_fma_r16(a, b, c) result(x)
     real(r16), intent(in) :: a, b, c
-    real(r16) :: x, high, low, sum, rest, above, below
+    real(r16) :: x, high, low, sum, rest, above, below, factor
     integer(int64) :: both(2)
     x = a*b + c
-    if (.not. abs(x) <= huge(x) .or. abs(a*b) < 1.0e-4800_r16 .or. abs(a*b) > 1.0e4900_r16) return
-    if (max(abs(a), abs(b)) > 1.0e4900_r16) return
-    call multiply_exactly(a, b, high, low)
-    call add_exactly(high, c, sum, rest)
+    if (.not. (abs(a) <= huge(a) .and. abs(b) <= huge(b) .and. abs(c) <= huge(c)) .or. .not. abs(a) > 0 .or. &
+        .not. abs(b) > 0) return
+    factor = 1                                       ! that keeps the product and its rest between the limits
+    if (abs(a*b) > 1.0e4800_r16 .or. abs(c) > 1.0e4800_r16) factor = scale(1.0_r16, -8000)
+    if (abs(a*b) < 1.0e-4800_r16) factor = scale(1.0_r16, 8000)
+    if (factor > 1 .and. abs(c) > 1) return
+    if (abs(a) > abs(b) .eqv. factor < 1) then       ! the larger one gets smaller, the smaller one larger
+      call multiply_exactly(a*factor, b, high, low)
+    else
+      call multiply_exactly(a, b*factor, high, low)
+    end if
+    call add_exactly(high, c*factor, sum, rest)
     call add_exactly(low, rest, above, below)
     both = words(above)
     if (abs(below) > 0 .and. .not. btest(both(1), 0)) above = to_odd(above, below)
-    x = sum + above
+    x = (sum + above)/factor
   end function ieee_fma_r16
 
   pure function to_odd(high, low) result(x)          ! the last bit says that the sum is not exact

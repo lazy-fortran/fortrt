@@ -111,6 +111,7 @@ module fortrt_transfer
     character(len=:), allocatable :: file
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
     logical :: is_utf8 = .false., is_asynchronous = .false.
+    integer(int64) :: transfer = -1                  ! that WAIT names with id=
     logical :: is_turned = .false.                   !! convert='big_endian'
     character(len=1) :: carriage = 'L', share = ' '
     logical :: is_protected = .false.                !! readonly
@@ -180,6 +181,8 @@ contains
     case (s_pos)
       state(now)%position = value
       state(now)%has_position = .true.
+    case (s_id)
+      state(now)%transfer = value
     case (s_old_widths)
       state(now)%has_old_widths = .true.
     case (s_unsigned_zeros)
@@ -2509,6 +2512,7 @@ contains
     select case (state(now)%operation)
     case (o_read, o_write, o_length)
       call end_items()
+      if (state(now)%is_asynchronous .and. state(now)%u > 0) call end_asynchronous(state(now)%u)
     case (o_open)
       call open_unit()
     case (o_close)
@@ -2531,6 +2535,23 @@ contains
     now = now - 1
     call fortrt_unlock_library()
   end function finish
+
+  !> An error that the statement does not handle belongs to WAIT
+  subroutine end_asynchronous(u)
+    integer, intent(in) :: u
+    unit(u)%transfers = unit(u)%transfers + 1
+    if (state(now)%status == 0 .or. state(now)%handled /= 0 .or. unit(u)%late_status /= 0) return
+    unit(u)%late_status = state(now)%status
+    unit(u)%late_message = state(now)%message
+    state(now)%status = 0
+  end subroutine end_asynchronous
+
+  subroutine find_late_error(u)
+    integer, intent(in) :: u
+    if (unit(u)%late_status == 0) return
+    call set_error(unit(u)%late_status, unit(u)%late_message)
+    unit(u)%late_status = 0
+  end subroutine find_late_error
 
   subroutine finish_program()
     call finish_all()
@@ -2674,6 +2695,7 @@ contains
     if (state(now)%status /= 0) return
     u = find_unit(state(now)%number)
     if (u > 0) then
+      call find_late_error(u)
       if (unit(u)%is_protected .and. state(now)%file_status == 'D') then
         call warn('STATUS set to DELETE on CLOSE but file protected by READONLY specifier')
         state(now)%file_status = 'K'
@@ -2701,6 +2723,11 @@ contains
       unit(u)%has_open_form = .true.
     end if
     state(now)%u = u
+    if (state(now)%operation == o_wait .and. state(now)%transfer >= unit(u)%transfers) then
+      call set_error(5019, 'Bad ID in WAIT statement')
+    else
+      call find_late_error(u)
+    end if
     if (state(now)%status /= 0) return
     if (unit(u)%file < 0) return
     if (unit(u)%access == a_direct) then
@@ -2788,6 +2815,8 @@ contains
       else if (allocated(state(k)%file)) then
         value = size_of_name(state(k)%file)
       end if
+    case (s_id)
+      if (u > 0) value = unit(u)%transfers - 1
     case (s_exist)
       if (state(k)%exists) value = 1
     case (s_opened)
