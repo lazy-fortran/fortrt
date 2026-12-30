@@ -55,6 +55,7 @@ module fortrt_units
     integer(int64) :: start = 0                      !! its place in the file
     integer :: used = 0, at = 0                      !! bytes in the buffer, those before the next one
     logical :: is_changed = .false.
+    integer :: unchanged = 0                         !! bytes at the beginning that the file has. A pipe takes no byte twice
     logical :: has_written = .false.                 !! last, so the file ends here
     ! The present record
     character(len=:), allocatable :: line
@@ -219,8 +220,8 @@ contains
   subroutine flush_unit(u)
     integer, intent(in) :: u
     if (.not. unit(u)%is_changed) return
-    call set_place(unit(u)%file, unit(u)%start)
-    call write_file(unit(u)%file, unit(u)%buffer(1:unit(u)%used))
+    call set_place(unit(u)%file, unit(u)%start + unit(u)%unchanged)
+    call write_file(unit(u)%file, unit(u)%buffer(unit(u)%unchanged + 1:unit(u)%used))
     unit(u)%is_changed = .false.
   end subroutine flush_unit
 
@@ -301,6 +302,7 @@ contains
         unit(u)%used = 0
       end if
       count = min(len(text) - done, room - unit(u)%at)
+      if (.not. unit(u)%is_changed .or. unit(u)%at < unit(u)%unchanged) unit(u)%unchanged = unit(u)%at
       unit(u)%buffer(unit(u)%at + 1:unit(u)%at + count) = text(done + 1:done + count)
       unit(u)%at = unit(u)%at + count
       unit(u)%used = max(unit(u)%used, unit(u)%at)

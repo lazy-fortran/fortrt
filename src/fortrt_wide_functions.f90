@@ -10,6 +10,7 @@ module fortrt_wide_functions
             sinh_r16, cosh_r16, tanh_r16, asinh_r16, acosh_r16, atanh_r16, hypot_r16, power_r16_i8, power_r16_r16, &
             gamma_r16, log_gamma_r16, erf_r16, erfc_r16, power_i16_i8, power_u16_u16, power_u8_u16, &
             mod_r16, modulo_r16, modulo_i16, dim_r16, dim_i16, aint_r16, anint_r16, nint_r16, floor_r16, ceiling_r16, &
+            nint_long, floor_long, ceiling_long, &
             exponent_r16, fraction_r16, scale_r16, set_exponent_r16, spacing_r16, spacing_r10, rrspacing_r16, rrspacing_r10, &
             nearest_r16, nearest_r10, isnan_r16
   public :: sind_r16, cosd_r16, tand_r16, cotand_r16, sinpi_r16, cospi_r16, tanpi_r16, asind_r16, acosd_r16, atand_r16, &
@@ -314,6 +315,26 @@ contains
     integer(int64) :: i
     i = int(anint_r16(x), int64)
   end function nint_r16
+
+  pure elemental function nint_long(x) result(i)     ! nint(x, 16)
+    real(r16), intent(in) :: x
+    integer(16) :: i
+    i = int(anint_r16(x), 16)
+  end function nint_long
+
+  pure elemental function floor_long(x) result(i)
+    real(r16), intent(in) :: x
+    integer(16) :: i
+    i = int(x, 16)
+    if (real(i, r16) > x) i = i - 1
+  end function floor_long
+
+  pure elemental function ceiling_long(x) result(i)
+    real(r16), intent(in) :: x
+    integer(16) :: i
+    i = int(x, 16)
+    if (real(i, r16) < x) i = i + 1
+  end function ceiling_long
 
   pure elemental function floor_r16(x) result(i)
     real(r16), intent(in) :: x
