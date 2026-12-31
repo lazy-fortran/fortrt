@@ -30,10 +30,14 @@ module fortrt_system
 
 contains
 
-  subroutine call_system(number, a, b, c, result)   !! any call with up to three arguments
+  subroutine call_system(number, a, b, c, result, d) !! any call with up to four arguments
     integer(int64), intent(in) :: number, a, b, c
     integer(int64), intent(out) :: result
-    call fortrt_system_call(number, a, b, c, 0_int64, 0_int64, 0_int64, result)
+    integer(int64), intent(in), optional :: d
+    integer(int64) :: fourth
+    fourth = 0
+    if (present(d)) fourth = d
+    call fortrt_system_call(number, a, b, c, fourth, 0_int64, 0_int64, result)
   end subroutine call_system
 
   subroutine system(number, a, b, c, result)

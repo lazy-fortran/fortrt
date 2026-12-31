@@ -25,6 +25,7 @@ program test_wide_functions
     v = cmplx(h(2) - 0.5_r16, h(1)*3 + tiny(x), r16)
     call check_complex(u, v)
   end do
+  call check_zeros()
   if (wrong > 0) error stop 'wide functions: results differ from those of the compiler'
   print *, 'wide functions: ok'
 
@@ -62,9 +63,10 @@ contains
     real(r16), intent(in) :: x, y
     call compare('gamma', gamma_r16(x), gamma(x), 16)
     call compare('gamma of large numbers', gamma_r16(y*100), gamma(y*100), 58)
-    call compare('log_gamma', log_gamma_r16(y), log_gamma(y), 48)
-    call compare('erf', erf_r16(x), erf(x), 20)
-    call compare('erfc', erfc_r16(x), erfc(x), 30)
+    call compare('log_gamma', log_gamma_r16(y), log_gamma(y), 8)
+    call compare('log_gamma below 0', log_gamma_r16(-y), log_gamma(-y), 14)
+    call compare('erf', erf_r16(x), erf(x), 6)
+    call compare('erfc', erfc_r16(x), erfc(x), 10)
     call compare('erfc_scaled', erfc_scaled_r16(x), erfc_scaled(x), 36)
     call compare('bessel_j0', bessel_j0_r16(y*20), bessel_j0(y*20), 100, bessel_unit)
     call compare('bessel_j1', bessel_j1_r16(y), bessel_j1(y), 100, bessel_unit)
@@ -73,6 +75,26 @@ contains
     call compare('bessel_jn', bessel_jn_r16(5_int64, y*20), bessel_jn(5, y*20), 100, bessel_unit)
     call compare('bessel_yn', bessel_yn_r16(4_int64, y*20), bessel_yn(4, y*20), 100, bessel_unit)
   end subroutine check_special
+
+  !> log(abs(gamma(x))) beside its zeros. Argument and value as words, calculated with 130 digits (mpmath 1.3)
+  subroutine check_zeros()
+    integer(int64), parameter :: words(4, 8) = reshape([ &
+      -4515432229644563196_int64, -4611621697913614458_int64, -5184560483867738511_int64, -4643378827633315576_int64, &
+      917831428881911639_int64, -4611580791449600624_int64, 4353815567703704218_int64, -4643371522689253474_int64, &
+      5550998075729928698_int64, -4611580791449614698_int64, 780539177991562564_int64, -4621074781139058394_int64, &
+      -586489171075797795_int64, -4611525073725430374_int64, -3268350656531054647_int64, 4580312595928364543_int64, &
+      -7149124941497815886_int64, -4611263903248512430_int64, -7034146537110061714_int64, 4609389244844726451_int64, &
+      -316927261092306775_int64, -4611052699739484805_int64, 1814753577466802945_int64, 4585382610910195574_int64, &
+      -2667748660388012_int64, -4610788816939122689_int64, 7105444164861011954_int64, -4626822164144126693_int64, &
+      -1_int64, -4610595302892634113_int64, -8001680895928584957_int64, 4610732739583934348_int64], [4, 8])
+    real(r16) :: x, expected
+    integer :: k
+    do k = 1, size(words, 2)
+      x = transfer(words(1:2, k), x)
+      expected = transfer(words(3:4, k), expected)
+      call compare('log_gamma beside a zero', log_gamma_r16(x), expected, 4)
+    end do
+  end subroutine check_zeros
 
   subroutine check_parts(x, y)                       ! these results are exact
     real(r16), intent(in) :: x, y

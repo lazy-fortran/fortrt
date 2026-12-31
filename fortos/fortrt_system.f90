@@ -61,9 +61,10 @@ module fortrt_system
 
 contains
 
-  subroutine call_system(number, a, b, c, result)
+  subroutine call_system(number, a, b, c, result, d)
     integer(int64), intent(in) :: number, a, b, c
     integer(int64), intent(out) :: result
+    integer(int64), intent(in), optional :: d
     result = -int(not_supported, int64)
     last_error = not_supported
   end subroutine call_system

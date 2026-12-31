@@ -20,7 +20,8 @@ module fortrt_gnu
   public :: fnum_any, isatty_any, ttynam_any, call_ttynam_any, flush_any, ftell_any, call_ftell_any, fseek_any, fgetc_any, &
             call_fgetc_any, fputc_any, call_fputc_any, fget_any, call_fget_any, fput_any, call_fput_any
   public :: iargc_any, getarg_any, getenv_any, system_any, call_system_any, getpid_any, getuid_any, getgid_any, getlog_any, &
-            hostnm_any, call_hostnm_any, kill_any, call_kill_any, sleep_any, exit_any, abort_any, backtrace_any, ierrno_any, &
+            hostnm_any, call_hostnm_any, kill_any, call_kill_any, signal_any, &
+            call_signal_any, alarm_any, sleep_any, exit_any, abort_any, backtrace_any, ierrno_any, &
             gerror_any, perror_any
   public :: etime_any, call_etime_any, dtime_any, call_dtime_any, second_any, call_second_any, secnds_any, mclock_any, &
             mclock8_any, time_any, time8_any, ctime_any, call_ctime_any, fdate_any, call_fdate_any, gmtime_any, ltime_any, &
@@ -31,7 +32,9 @@ module fortrt_gnu
   integer(int64), parameter :: s_stat = 4, s_fstat = 5, s_lstat = 6, s_control = 16, s_access = 21, s_sleep = 35, s_process = 39, &
                                s_kill = 62, s_name = 63, s_directory = 79, s_enter = 80, s_rename = 82, s_link = 86, &
                                s_unlink = 87, s_symbolic_link = 88, s_read_link = 89, s_mode = 90, s_mask = 95, s_usage = 98, &
-                               s_user = 102, s_group = 104
+                               s_user = 102, s_group = 104, s_action = 13, s_timer = 38
+  integer(int64), parameter :: go_on = 268435456     ! what the signal interrupts in the system is taken up again
+  integer(int64), parameter :: alarm_signal = 14
   integer(int64), parameter :: random_start = 123459876
   integer(int64) :: random_state = 1
   real(real32) :: time_before(2) = 0
@@ -567,6 +570,40 @@ contains
     integer(int64), intent(out), optional :: status
     call set(status, kill_any(pid, sig))
   end subroutine call_kill_any
+
+  !> The handler before, -1: there is no such signal. A handler is the address of a procedure, 0: what the system does, 1: nothing
+  function signal_any(number, handler) result(before)
+    integer(int64), intent(in) :: number, handler
+    integer(int64) :: before, result
+    integer(int64), target :: action(4), old(4)      ! handler, flags, what stands behind the handler, other signals
+    action = [handler, go_on, 0_int64, 0_int64]
+    old = 0
+    before = -1
+    call call_system(s_action, number, transfer(c_loc(action), 0_int64), transfer(c_loc(old), 0_int64), result, 8_int64)
+    if (result == 0) before = old(1)
+    if (result < 0) error_number = -result
+  end function signal_any
+
+  subroutine call_signal_any(number, handler, status)
+    integer(int64), intent(in) :: number, handler
+    integer(int64), intent(out), optional :: status
+    call set(status, signal_any(number, handler))
+  end subroutine call_signal_any
+
+  subroutine alarm_any(seconds, handler, status)            ! status: the seconds that were left of the alarm before
+    integer(int64), intent(in) :: seconds, handler
+    integer(int64), intent(out), optional :: status
+    integer(int64), target :: time(4), old(4)        ! seconds and microseconds of the repetition and of the first one
+    integer(int64) :: left
+    left = signal_any(alarm_signal, handler)
+    if (left /= -1) then
+      time = [0_int64, 0_int64, max(seconds, 0_int64), 0_int64]
+      old = 0
+      left = -error_of(s_timer, 0_int64, transfer(c_loc(time), 0_int64), transfer(c_loc(old), 0_int64))
+      if (left == 0) left = old(3) + merge(1, 0, old(4) > 0)
+    end if
+    call set(status, left)
+  end subroutine alarm_any
 
   subroutine sleep_any(seconds)
     integer(int64), intent(in) :: seconds
