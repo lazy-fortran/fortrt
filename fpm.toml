@@ -32,3 +32,8 @@ main = "make_elementary_tables.f90"
 name = "make_wide"
 source-dir = "tools"
 main = "make_wide.f90"
+
+[[executable]]
+name = "make_fast_series"
+source-dir = "tools"
+main = "make_fast_series.f90"
