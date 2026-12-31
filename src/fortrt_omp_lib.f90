@@ -17,7 +17,8 @@ module fortrt_omp_lib
   private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
              fortrt_give_memory, &
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, &
-             allocated_memory, placed_memory, place_box, construct_allocator, end_construct_allocator, &
+             allocated_memory, placed_memory, place_box, keep_place, note_place, places, places_lock, oldest_place, &
+             construct_allocator, end_construct_allocator, &
              fortrt_box, count_elements, fortrt_take_aligned, is_there, &
              c_intptr_t, c_loc, host_text, &
              read_affinity_format, end_text, call_system, affinity_format, &
@@ -25,6 +26,9 @@ module fortrt_omp_lib
              host_device
 
   integer, parameter :: openmp_version = 202111
+  integer(int64) :: places(2, 1000) = 0              !! addresses from place_box and their alignment
+  integer(int32) :: places_lock = 0
+  integer :: oldest_place = 0
   integer, parameter :: omp_lock_kind = int32, omp_nest_lock_kind = int64, omp_sched_kind = int32
   integer, parameter :: omp_proc_bind_kind = int32, omp_lock_hint_kind = int32, omp_sync_hint_kind = int32
   integer, parameter :: omp_pause_resource_kind = int32, omp_depend_kind = 2*int64, omp_event_handle_kind = int64
@@ -653,11 +657,51 @@ contains
     type(fortrt_box), intent(inout) :: box
     integer(int64), intent(in) :: alignment
     integer(omp_allocator_handle_kind), intent(in) :: allocator
-    integer(int64) :: bytes
+    type(allocator_record), pointer :: one
+    integer(int64) :: bytes, needed
     bytes = count_elements(box)*box%length
     call fortrt_give_memory(bytes, box%address)
     box%address = placed_memory(bytes, alignment, allocator)
+    needed = max(alignment, 16_int64)
+    if (allocator > predefined_allocators) then
+      call c_f_pointer(transfer(allocator, c_null_ptr), one)
+      needed = max(needed, one%alignment)
+    end if
+    call note_place(box%address, needed)
   end subroutine place_box
+
+  subroutine note_place(address, alignment)
+    integer(int64), intent(in) :: address, alignment
+    integer :: k
+    call lock_word(places_lock)
+    k = findloc(places(1, :), address, 1)            ! the memory was given back since
+    if (k == 0) then
+      oldest_place = mod(oldest_place, size(places, 2)) + 1
+      k = oldest_place
+    end if
+    places(:, k) = [address, alignment]
+    call unlock_word(places_lock)
+  end subroutine note_place
+
+  !> An assignment has given the variable other memory than that at old. It has to be aligned like that of place_box
+  subroutine keep_place(box, old)
+    type(fortrt_box), intent(inout) :: box
+    integer(int64), intent(in) :: old
+    integer(int64) :: alignment, bytes, address
+    integer :: k
+    if (old == 0 .or. box%address == old) return
+    call lock_word(places_lock)
+    k = findloc(places(1, :), old, 1)
+    if (k > 0) alignment = places(2, k)
+    call unlock_word(places_lock)
+    if (k == 0) return
+    bytes = max(count_elements(box)*box%length, 1_int64)
+    call fortrt_take_aligned(bytes, alignment, address)
+    call fortrt_copy_memory(address, box%address, bytes)
+    call fortrt_give_memory(bytes, box%address)
+    box%address = address
+    call note_place(address, alignment)
+  end subroutine keep_place
 
   type(c_ptr) function omp_alloc(size, allocator) bind(c)
     integer(c_size_t), value :: size
