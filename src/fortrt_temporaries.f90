@@ -25,9 +25,10 @@ module fortrt_temporaries
   end interface
 
   ! Each piece has at least twice the size of the one before
-  integer, parameter :: piece_limit = 30
-  integer(int64), parameter :: first_size = 65536
+  integer, parameter :: piece_limit = 28
+  integer(int64), parameter :: first_size = 16384    ! malloc of macOS needs much longer from 32768 on
   type :: thread_record
+    integer(int64) :: is_ended = 0                   ! not 0: the system frees start(1) at the end of the thread, so it can be kept
     integer(int64) :: start(piece_limit) = 0, size_of(piece_limit) = 0
     integer(int64) :: top = 0                        ! the first free byte
     integer(int64) :: pieces = 0
@@ -89,7 +90,12 @@ contains
     call find_thread(t)
     do while (t%pieces > 0)
       if (place >= t%start(t%pieces) .and. place <= t%start(t%pieces) + t%size_of(t%pieces)) exit
+      if (t%pieces == 1 .and. t%is_ended /= 0 .and. t%size_of(1) == first_size) then
+        t%top = t%start(1)                           ! place comes from the time before it
+        return
+      end if
       call fortrt_give_memory(t%size_of(t%pieces), t%start(t%pieces))
+      t%start(t%pieces) = 0
       t%pieces = t%pieces - 1
     end do
     t%top = place
