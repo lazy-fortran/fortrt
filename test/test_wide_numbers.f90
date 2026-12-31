@@ -215,12 +215,59 @@ contains
     if (.not. a > 0) return
     write (line, '(es50.42e4)') a
     line = adjustl(line)
-    call find_wide_digits(unpacked(a), digit, count, point)
+    call find_wide_digits(unpacked(a), 0, digit, count, point)
     read (line(index(line, 'E') + 1:), *) k
     call report(line(1:1) == digit(1) .and. all([(line(k:k), k = 3, 30)] == digit(2:29)), 'digits of '//trim(line))
     read (line(index(line, 'E') + 1:), *) k
     call report(point == k + 1, 'exponent of '//trim(line))
+    do k = 20, 60, 20
+      call check_first_digits(unpacked(a), k)
+    end do
+    call check_middle(unpacked(a))
   end subroutine check_text
+
+  !> With fewer digits the first ones are the same, and what follows is on the same side of a half
+  subroutine check_first_digits(x, needed)
+    type(wide_number), intent(in) :: x
+    integer, intent(in) :: needed
+    character(len=1) :: all(digit_limit), some(digit_limit)
+    integer :: count, given, point, first, k
+    logical :: is_same
+    call find_wide_digits(x, 0, all, count, first)
+    call find_wide_digits(x, needed, some, given, point)
+    is_same = point == first
+    do k = 1, needed + 1
+      if (k <= count .and. k <= given) is_same = is_same .and. all(k) == some(k)
+      if (k <= count .neqv. k <= given) is_same = .false.
+    end do
+    if (any(all(needed + 2:count) /= '0') .neqv. any(some(needed + 2:given) /= '0')) is_same = .false.
+    call report(is_same, 'first digits')
+  end subroutine check_first_digits
+
+  !> The middle of two numbers, written with all of its digits, and with a digit more
+  subroutine check_middle(x)
+    type(wide_number), intent(in) :: x
+    type(wide_number) :: middle, z
+    character(len=1) :: text(digit_limit + 10)
+    integer :: count, point, behind, k
+    character(len=8) :: power
+    middle = x
+    middle%low = ior(middle%low, 16384_int64)
+    call find_wide_digits(middle, 0, text, count, point)
+    if (count > 900) return
+    write (power, '(a, i0)') 'e', point - count
+    do k = 1, 8
+      text(count + k) = power(k:k)
+    end do
+    call read_wide(text, 1, count + len_trim(power), z, behind)
+    call report(z%exponent == middle%exponent .and. z%high == middle%high .and. z%low == middle%low, 'the middle')
+    write (power, '(a, i0)') '1e', point - count - 1
+    do k = 1, 8
+      text(count + k) = power(k:k)
+    end do
+    call read_wide(text, 1, count + len_trim(power), z, behind)
+    call report(z%exponent == middle%exponent .and. z%high == middle%high .and. z%low > middle%low, 'behind the middle')
+  end subroutine check_middle
 
   function halves(x) result(both)
     integer(i16), intent(in) :: x

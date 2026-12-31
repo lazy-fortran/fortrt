@@ -2006,6 +2006,43 @@ contains
   end subroutine read_bits
 
   !> The number in field(1:n): 1.5, 15 with digits behind an implied point, 1+5, 1d5
+  !> A sign, digits and perhaps a point and an exponent with one to four digits. can_miss_*: the number needs it otherwise
+  pure function is_plain_number(text, can_miss_point, can_miss_exponent) result(answer)
+    character(len=*), intent(in) :: text
+    logical, intent(in) :: can_miss_point, can_miss_exponent
+    logical :: answer, has_point
+    integer :: i, first, digits
+    answer = .false.
+    has_point = .false.
+    digits = 0
+    first = 1
+    if (text(1:1) == '-' .or. text(1:1) == '+') first = 2
+    do i = first, len(text)
+      if (text(i:i) >= '0' .and. text(i:i) <= '9') then
+        digits = digits + 1
+      else if (text(i:i) == '.' .and. .not. has_point) then
+        has_point = .true.
+      else
+        exit
+      end if
+    end do
+    if (digits == 0 .or. .not. (has_point .or. can_miss_point)) return
+    if (i > len(text)) then
+      answer = can_miss_exponent
+      return
+    end if
+    if (text(i:i) /= 'E' .and. text(i:i) /= 'e') return
+    if (i == len(text)) return
+    i = i + 1
+    if (text(i:i) == '-' .or. text(i:i) == '+') i = i + 1
+    digits = len(text) - i + 1
+    if (digits < 1 .or. digits > 4) return
+    do i = i, len(text)
+      if (text(i:i) < '0' .or. text(i:i) > '9') return
+    end do
+    answer = .true.
+  end function is_plain_number
+
   subroutine read_real(n, places, base, bytes, address, ok)
     integer, intent(in) :: n, places, base
     integer(int64), intent(in) :: bytes, address
@@ -2021,6 +2058,10 @@ contains
     ok = .true.
     if (n == 0) then
       call store_real('0', bytes, address, ok)
+      return
+    end if
+    if (is_plain_number(field(1:n), places <= 0, state(now)%mode%scale == 0) .and. .not. state(now)%mode%has_comma) then
+      call store_real(field(1:n), bytes, address, ok)
       return
     end if
     has_point = .false.
@@ -2309,12 +2350,28 @@ contains
     else if (base == b_character .and. state(now)%is_group) then
       call set_error(5010, 'Missing quote while reading item 1')
     else
-      do while (.not. is_separator(next_letter()))
-        state(now)%value = state(now)%value//next_letter()
-        call step()
-      end do
+      call take_letters(unit(state(now)%u)%line, unit(state(now)%u)%length, unit(state(now)%u)%position)
     end if
   end subroutine read_value
+
+  subroutine take_letters(line, length, position)    ! up to the next separator into value
+    character(len=*), intent(in) :: line
+    integer, intent(in) :: length
+    integer, intent(inout) :: position
+    character(len=1) :: letter, comma
+    integer :: i
+    logical :: is_group
+    comma = ','
+    if (state(now)%mode%has_comma) comma = ';'
+    is_group = state(now)%is_group
+    do i = position + 1, length
+      letter = line(i:i)
+      if (letter == ' ' .or. letter == comma .or. letter == '/' .or. letter == achar(10) .or. letter == achar(9) .or. &
+          letter == achar(13) .or. (letter == '!' .and. is_group)) exit
+    end do
+    state(now)%value = line(position + 1:i - 1)
+    position = i - 1
+  end subroutine take_letters
 
   subroutine set_repeat_error(kind)                  ! of 3*2.5
     character(len=*), intent(in) :: kind

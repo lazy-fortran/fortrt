@@ -25,6 +25,7 @@ module fortrt_wide_numbers
   integer, parameter :: read_limit = 1000            ! digits of a text that are read, the others only decide a middle
   integer, parameter :: limb_limit = 1500            ! of a number with many limbs. The first one is the lowest
   integer, parameter :: limb_bits = 28
+  integer, parameter :: few = 12                     ! limbs that are enough to round nearly every number
   integer(int64), parameter :: limb = 268435456, nine = 1000000000
 
 contains
@@ -607,6 +608,69 @@ contains
     end do
   end subroutine multiply_limbs
 
+  subroutine drop_limb(a, count, is_lost)            ! the lowest one if there are more than few
+    integer(int64), intent(inout) :: a(:)
+    integer, intent(inout) :: count
+    logical, intent(inout) :: is_lost
+    integer :: i
+    is_lost = is_lost .or. a(1) /= 0
+    do i = 1, count - 1
+      a(i) = a(i + 1)
+    end do
+    count = count - 1
+  end subroutine drop_limb
+
+  !> a 10**power = b 2**exponent + something lost, with the first few limbs of b. Each of up to 620 steps loses less than 1 of at
+  !> least 2**308, so it is less than 2**66, as b < 2**364. is_sure: this cannot change the first 128 bits
+  subroutine scale_quickly(a, count, power, b, limbs, exponent, is_lost, is_sure)
+    integer(int64), intent(in) :: a(:)
+    integer, intent(in) :: count, power
+    integer(int64), intent(inout) :: b(:)
+    integer, intent(out) :: limbs, exponent
+    logical, intent(out) :: is_lost, is_sure
+    integer(int64) :: rest, value
+    integer :: i, left, step
+    is_lost = .false.
+    limbs = min(count, few)
+    do i = 1, count - few
+      is_lost = is_lost .or. a(i) /= 0
+    end do
+    do i = 1, limbs
+      b(i) = a(count - limbs + i)
+    end do
+    exponent = limb_bits*(count - limbs)
+    left = abs(power)
+    do while (power > 0 .and. left > 0)
+      step = min(left, 8)
+      call multiply_limbs(b, limbs, limb, small_power(10, step), 0_int64)
+      if (limbs > few) then
+        call drop_limb(b, limbs, is_lost)
+        exponent = exponent + limb_bits
+      end if
+      left = left - step
+    end do
+    do while (power < 0 .and. left > 0)
+      do while (limbs < few + 1)                     ! the quotient then has at least few limbs
+        do i = limbs, 1, -1
+          b(i + 1) = b(i)
+        end do
+        b(1) = 0
+        limbs = limbs + 1
+        exponent = exponent - limb_bits
+      end do
+      step = min(left, 8)
+      value = small_power(10, step)
+      call divide_limbs(b, limbs, int(value), rest)
+      is_lost = is_lost .or. rest /= 0
+      left = left - step
+    end do
+    is_sure = .not. is_lost
+    if (is_sure) return                              ! the limbs above few - 6 have at least 128 bits
+    do i = 4, few - 6
+      if (b(i) /= limb - 1) is_sure = .true.         ! not all bits are 1
+    end do
+  end subroutine scale_quickly
+
   !> The number at the beginning of these characters, without a sign. behind: the first character that is no part of it.
   !> What follows the first 1000 digits only decides whether the number is in the middle of two others
   subroutine read_wide(text, first, last, x, behind)
@@ -614,9 +678,9 @@ contains
     integer, intent(in) :: first, last
     type(wide_number), intent(out) :: x
     integer, intent(out) :: behind
-    integer(int64) :: a(limb_limit), rest
-    integer :: count, digits, power, at, exponent, sign, i, bits, d
-    logical :: is_fraction, is_lost
+    integer(int64) :: a(limb_limit), rest, b(few + 1)
+    integer :: count, digits, power, at, exponent, sign, i, bits, d, limbs
+    logical :: is_fraction, is_lost, is_quick, loses
     call open_number(x, c_zero, .false.)
     count = 0
     digits = 0
@@ -666,6 +730,11 @@ contains
     if (digits + power > 4940) x%class = c_infinite
     if (digits + power < -5000) x%class = c_zero
     if (x%class /= c_finite) return
+    call scale_quickly(a, count, power, b, limbs, exponent, loses, is_quick)
+    if (is_quick) then
+      call take_first_bits(b, limbs, exponent, is_lost .or. loses, x)
+      return
+    end if
     do i = 1, power
       call multiply_limbs(a, count, limb, 10_int64, 0_int64)
     end do
@@ -683,7 +752,18 @@ contains
         power = power + d
       end do
     end if
-    x%exponent = 127 - bits
+    call take_first_bits(a, count, -bits, is_lost, x)
+  end subroutine read_wide
+
+  subroutine take_first_bits(a, count, exponent, loses, x)       ! of a 2**exponent, which has lost something behind its end
+    integer(int64), intent(in) :: a(:)
+    integer, intent(in) :: count, exponent
+    logical, intent(in) :: loses
+    type(wide_number), intent(inout) :: x
+    integer :: i, d
+    logical :: is_lost
+    is_lost = loses
+    x%exponent = 127 + exponent
     do i = count, 1, -1                              ! the first 128 bits
       if (x%high >= ishft(1_int64, 35)) then
         exit
@@ -702,7 +782,7 @@ contains
     end if
     if (is_lost) x%low = ior(x%low, 1_int64)
     call normalize(x)
-  end subroutine read_wide
+  end subroutine take_first_bits
 
   subroutine push_bits(x, bits, count)
     type(wide_number), intent(inout) :: x
@@ -735,13 +815,16 @@ contains
     end do
   end subroutine divide_limbs
 
-  !> All digits of a finite number that is not 0. The decimal point is behind the first point of them
-  subroutine find_wide_digits(x, digit, count, point)
+  !> The digits of a finite number that is not 0. The decimal point is behind the first point of them. With needed > 0 so many are
+  !> enough. If others follow then the last one of the result stands for all of them, so that it rounds as they do
+  subroutine find_wide_digits(x, needed, digit, count, point)
     type(wide_number), intent(in) :: x
+    integer, intent(in) :: needed
     character(len=1), intent(inout) :: digit(:)
     integer, intent(out) :: count, point
     integer(int64) :: a(limb_limit), high, low, value
-    integer :: limbs, i, k, exponent, step
+    integer :: limbs, i, k, exponent, step, start, dropped
+    logical :: is_quick, is_lost
     high = x%high
     low = x%low
     exponent = x%exponent - 127                      ! of the last bit
@@ -753,33 +836,58 @@ contains
       call cut_right(high, low, 1)
       exponent = exponent + 1
     end do
-    limbs = 0
-    do i = 0, 4
-      if (i < 4) call multiply_limbs(a, limbs, nine, limb, part_of(high, low, i))
-      if (i == 4) call multiply_limbs(a, limbs, nine, 65536_int64, iand(low, 65535_int64))
-    end do
-    point = min(exponent, 0)
-    do while (exponent > 0)                          ! 2**exponent
-      step = min(exponent, 29)
-      call multiply_limbs(a, limbs, nine, ishft(1_int64, step), 0_int64)
-      exponent = exponent - step
-    end do
-    do while (exponent < 0)                          ! 5**(-exponent) and the point moves
-      step = min(-exponent, 12)
-      call multiply_limbs(a, limbs, nine, small_power(5, step), 0_int64)
-      exponent = exponent + step
-    end do
-    count = 0
-    do i = limbs, 1, -1
-      value = a(i)
-      do k = 8, 0, -1
-        step = int(value/small_power(10, k))
-        value = value - step*small_power(10, k)
-        if (count == 0 .and. step == 0) cycle
-        count = count + 1
-        digit(count) = achar(ichar('0') + step)
+    start = exponent
+    is_quick = needed > 0 .and. needed <= 9*(few - 5)
+    do
+      exponent = start
+      dropped = 0
+      is_lost = .false.
+      limbs = 0
+      do i = 0, 4
+        if (i < 4) call multiply_limbs(a, limbs, nine, limb, part_of(high, low, i))
+        if (i == 4) call multiply_limbs(a, limbs, nine, 65536_int64, iand(low, 65535_int64))
       end do
+      point = min(exponent, 0)
+      do while (exponent > 0)                        ! 2**exponent
+        step = min(exponent, 29)
+        call multiply_limbs(a, limbs, nine, ishft(1_int64, step), 0_int64)
+        if (is_quick .and. limbs > few) then
+          call drop_limb(a, limbs, is_lost)
+          dropped = dropped + 1
+        end if
+        exponent = exponent - step
+      end do
+      do while (exponent < 0)                        ! 5**(-exponent) and the point moves
+        step = min(-exponent, 12)
+        call multiply_limbs(a, limbs, nine, small_power(5, step), 0_int64)
+        if (is_quick .and. limbs > few) then
+          call drop_limb(a, limbs, is_lost)
+          dropped = dropped + 1
+        end if
+        exponent = exponent + step
+      end do
+      count = 0
+      do i = limbs, 1, -1
+        value = a(i)
+        do k = 8, 0, -1
+          step = int(value/small_power(10, k))
+          value = value - step*small_power(10, k)
+          if (count == 0 .and. step == 0) cycle
+          count = count + 1
+          digit(count) = achar(ichar('0') + step)
+        end do
+      end do
+      point = count + 9*dropped + point
+      if (.not. is_lost) exit
+      count = count - 18                             ! 1400 steps lost less than 1 of at least 10**99 each, so at least 82 are right
+      is_quick = .false.                             ! unless all are 9 behind those that are needed
+      do i = needed + 2, count
+        if (digit(i) /= '9') is_quick = .true.
+      end do
+      if (.not. is_quick) cycle
+      count = count + 1
+      digit(count) = '1'
+      exit
     end do
-    point = count + point
   end subroutine find_wide_digits
 end module fortrt_wide_numbers
