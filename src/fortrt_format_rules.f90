@@ -135,9 +135,6 @@ contains
         found(form_hollerith) = .true.
         at = at + count
         if (.not. has_count .or. at > len(text)) message = 'Missing count of the descriptor H in format'
-        needs_comma = .false.
-        call next(text, c)
-        if (c /= ',') call back(text)
       case ('X')
         if (.not. has_count) found(form_count) = .true.
       case ('$', '\')

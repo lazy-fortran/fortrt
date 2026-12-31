@@ -1,7 +1,7 @@
 !> Operations of the compiler with numbers that have 16 bytes: real numbers of the kinds 10 and 16, see fortrt_wide_numbers,
 !> and integers of the kind 16. operation is the number that it has in ffc (src/ir.f90).
 module fortrt_wide
-  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, pack_short, add_numbers, &
                                  multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
                                  integer_of_number, c_finite, c_zero, c_infinite, c_nan
@@ -9,7 +9,8 @@ module fortrt_wide
   private
   public :: operate, compare, change_sign, root, from_real, to_real, from_integer, to_integer, change_kind, &
             operate_long, negate_long, shift_long, compare_long, long_from_real, long_to_real, long_from_wide, &
-            long_to_wide, long_from_integer, is_integer_out, is_real_out
+            long_to_wide, long_from_integer, is_integer_out, is_real_out, &
+            half_bits, half_number, rounded_to_half, half_of_double
 
   integer, parameter :: o_add = 16, o_subtract = 17, o_multiply = 18, o_divide = 19, o_remainder = 20
   integer, parameter :: o_and = 21, o_or = 22, o_xor = 23, o_shift_left = 24, o_shift_right = 25
@@ -525,20 +526,27 @@ contains
     call pack_wide(kind, x, c(1), c(2))
   end subroutine from_integer
 
-  function to_integer(kind, a) result(value)
+  function to_integer(kind, a) result(value)         ! kind -16: of kind 16 to an integer with at most 32 bits
     integer, intent(in) :: kind
     integer(int64), intent(in) :: a(2)
     integer(int64) :: value, high
     integer :: exponent
     type(wide_number) :: x
     exponent = int(iand(ishft(a(2), -48), 32767_int64)) - bias
-    if (kind == 16 .and. exponent < 63) then
+    if (abs(kind) == 16 .and. exponent < 63) then
       value = 0
       if (exponent < 0) return
       high = ior(iand(a(2), two_48 - 1), two_48)
       value = ishft(high, exponent - 48)
       if (exponent > 48) value = ior(value, ishft(a(1), exponent - 112))
       if (a(2) < 0) value = -value
+      if (kind < 0) value = max(min(value, 2147483647_int64), -2147483648_int64)
+      return
+    end if
+    if (abs(kind) == 16) then                        ! too large: the last number with this sign, as in libgcc
+      value = huge(value)
+      if (kind < 0) value = 2147483647
+      if (a(2) < 0) value = -value - 1
       return
     end if
     call unpack_wide(kind, a(1), a(2), x)
@@ -868,4 +876,59 @@ contains
     call read_long_number(kind < 0, a(2), a(1), x)
     call pack_wide(abs(kind), x, c(1), c(2))
   end subroutine long_to_wide
+  ! ------ Real numbers with 16 bits
+
+  function half_bits(x) result(bits)                 ! of the nearest one, that with an even last bit between two
+    real(real32), intent(in) :: x
+    integer(int32) :: bits
+    integer(int32), parameter :: infinity = 2139095040, too_large = 1199566848, normal = 947912704, half = 1056964608
+    integer(int32) :: sign, a
+    bits = transfer(x, bits)
+    sign = iand(ishft(bits, -16), 32768)
+    a = iand(bits, 2147483647)
+    if (a > infinity) then
+      bits = 32256
+    else if (a >= too_large) then
+      bits = 31744
+    else if (a < normal) then                        ! the sum has the last bit of the smallest numbers
+      bits = transfer(transfer(a, x) + 0.5_real32, bits) - half
+    else
+      a = a - 939524096
+      bits = ishft(a + 4095 + iand(ishft(a, -13), 1), -13)
+    end if
+    bits = ior(bits, sign)
+  end function half_bits
+
+  function half_number(bits) result(x)
+    integer(int32), intent(in) :: bits
+    real(real32) :: x
+    real(real32), parameter :: scale = 2.0_real32**112
+    integer(int32) :: a
+    a = ishft(iand(bits, 32767), 13)
+    x = transfer(a, x)*scale
+    if (iand(bits, 31744) == 31744) x = transfer(ior(a, 2139095040), x)
+    a = ior(transfer(x, a), ishft(iand(bits, 32768), 16))
+    x = transfer(a, x)
+  end function half_number
+
+  function rounded_to_half(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = half_number(half_bits(x))
+  end function rounded_to_half
+
+  function half_of_double(x) result(y)
+    real(real64), intent(in) :: x
+    real(real32) :: y
+    integer(int32) :: bits
+    y = real(x, real32)
+    bits = transfer(y, bits)
+    if (real(y, real64) /= x .and. x == x .and. iand(bits, 1) == 0) then       ! not exactly between two, or it is rounded twice
+      if (abs(real(y, real64)) > abs(x)) bits = bits - 1
+      if (abs(real(y, real64)) < abs(x)) bits = bits + 1
+      y = transfer(bits, y)
+    end if
+    y = rounded_to_half(y)
+  end function half_of_double
+
 end module fortrt_wide

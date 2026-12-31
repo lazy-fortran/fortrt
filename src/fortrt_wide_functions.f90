@@ -485,23 +485,36 @@ contains
 
   pure elemental function exp_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, r
-    integer(int64) :: k
-    integer :: n
+    real(r16) :: y, low
     y = x
     if (x /= x) return
     y = huge(x)
     if (x > 11357) y = y*y
     if (x < -11434) y = 0
     if (x > 11357 .or. x < -11434) return
-    k = nint(real(x, real64)*1.4426950408889634_real64, int64)
-    r = (x - k*ln2_first) - k*ln2_rest
-    y = 1
-    do n = 27, 1, -1
-      y = 1 + r*inverse(n)*y
-    end do
-    y = scale_r16(y, k)
+    call find_exp(x, y, low)
   end function exp_r16
+
+  pure subroutine find_exp(x, y, low)                ! y + low is closer than y
+    real(r16), intent(in) :: x
+    real(r16), intent(out) :: y, low
+    real(r16) :: r, r_low, first, rest
+    integer(int64) :: k
+    integer :: n
+    k = nint(real(x, real64)*1.4426950408889634_real64, int64)
+    first = x - k*ln2_first
+    r = first - k*ln2_rest
+    r_low = (first - r) - k*ln2_rest
+    rest = 1
+    do n = 27, 2, -1
+      rest = 1 + r*inverse(n)*rest
+    end do
+    rest = r*rest + r_low
+    y = 1 + rest
+    low = (1 - y) + rest + r_low*rest
+    y = scale_r16(y, k)
+    low = scale_r16(low, k)
+  end subroutine find_exp
 
   pure elemental function log_plus_1(x) result(y)              ! log(1 + x) without a loss of digits
     real(r16), intent(in) :: x
@@ -628,26 +641,62 @@ contains
 
   pure function sin_series(r) result(y)
     real(r16), intent(in) :: r
-    real(r16) :: y, square
-    integer :: n
-    square = r*r
-    y = 1
-    do n = 28, 2, -2
-      y = 1 - square*inverse(n)*inverse(n + 1)*y
-    end do
-    y = r*y
+    real(r16) :: y
+    y = r + sin_rest(r)
   end function sin_series
 
-  pure function cos_series(r) result(y)
+  pure function sin_rest(r) result(y)                ! sin(r) - r
     real(r16), intent(in) :: r
     real(r16) :: y, square
     integer :: n
     square = r*r
     y = 1
-    do n = 29, 1, -2
+    do n = 28, 4, -2
       y = 1 - square*inverse(n)*inverse(n + 1)*y
     end do
+    y = -r*square*inverse(6)*y
+  end function sin_rest
+
+  pure function cos_series(r) result(y)
+    real(r16), intent(in) :: r
+    real(r16) :: y
+    y = 1 + cos_rest(r)
   end function cos_series
+
+  pure function cos_rest(r) result(y)                ! cos(r) - 1
+    real(r16), intent(in) :: r
+    real(r16) :: y, square
+    integer :: n
+    square = r*r
+    y = 1
+    do n = 29, 3, -2
+      y = 1 - square*inverse(n)*inverse(n + 1)*y
+    end do
+    y = -0.5_r16*square*y
+  end function cos_rest
+
+  pure subroutine multiply(a, b, high, low)          ! a*b = high + low (T. J. Dekker, 1971)
+    real(r16), intent(in) :: a, b
+    real(r16), intent(out) :: high, low
+    real(r16), parameter :: splitter = 144115188075855873.0_r16      ! 2**57 + 1
+    real(r16) :: a1, a2, b1, b2
+    a1 = splitter*a
+    a1 = a1 - (a1 - a)
+    a2 = a - a1
+    b1 = splitter*b
+    b1 = b1 - (b1 - b)
+    b2 = b - b1
+    high = a*b
+    low = ((a1*b1 - high) + a1*b2 + a2*b1) + a2*b2
+  end subroutine multiply
+
+  pure function quotient(a, a_low, b, b_low) result(q)         ! (a + a_low)/(b + b_low)
+    real(r16), intent(in) :: a, a_low, b, b_low
+    real(r16) :: q, high, low
+    q = a/b
+    call multiply(q, b, high, low)
+    q = q + (((a - high) - low) + a_low - q*b_low)/b
+  end function quotient
 
   pure elemental function sin_r16(x) result(y)
     real(r16), intent(in) :: x
@@ -660,6 +709,7 @@ contains
       y = cos_series(r)
     end if
     if (quadrant >= 2) y = -y
+    if (.not. abs(x) > 0 .and. x >= 0) y = x         ! keeps the sign of zero
   end function sin_r16
 
   pure elemental function cos_r16(x) result(y)
@@ -677,14 +727,17 @@ contains
 
   pure elemental function tan_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, r
+    real(r16) :: y, r, s, s_low, c, c_low
     integer :: quadrant
     call reduce(x, r, quadrant)
-    if (mod(quadrant, 2) == 0) then
-      y = sin_series(r)/cos_series(r)
-    else
-      y = -cos_series(r)/sin_series(r)
-    end if
+    y = r
+    if (.not. abs(r) > 0) return
+    s = sin_series(r)
+    s_low = (r - s) + sin_rest(r)
+    c = cos_series(r)
+    c_low = (1 - c) + cos_rest(r)
+    if (mod(quadrant, 2) == 0) y = quotient(s, s_low, c, c_low)
+    if (mod(quadrant, 2) /= 0) y = -quotient(c, c_low, s, s_low)
   end function tan_r16
 
   pure elemental function cotan_r16(x) result(y)
@@ -693,20 +746,37 @@ contains
     y = 1/tan_r16(x)
   end function cotan_r16
 
-  pure elemental recursive function atan_r16(x) result(y)      ! the result for kind 8 and a small correction
+  pure elemental function atan_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, t, d
-    if (abs(x) > 1) then
-      y = sign(half_pi, x) - atan_r16(1/x)
-      return
-    end if
+    real(r16) :: y, inverse_of_x, low
     y = x
     if (.not. abs(x) > 1.0e-20_r16) return
-    y = atan_r8(real(x, real64))
-    t = sin_series(y)/cos_series(y)
-    d = (x - t)/(1 + x*t)
-    y = y + d*(1 - d*d*inverse(3))
+    if (abs(x) <= 1) then
+      call find_atan(x, 0.0_r16, y, low)
+      y = y + low
+    else
+      y = sign(half_pi, x)
+      if (abs(x) > huge(x)) return
+      inverse_of_x = 1/x
+      call multiply(inverse_of_x, x, y, low)
+      call find_atan(inverse_of_x, ((1 - y) - low)*inverse_of_x, y, low)
+      y = sign(half_pi_1, x) - y + (sign(half_pi_2, x) - low)
+    end if
   end function atan_r16
+
+  pure subroutine find_atan(x, x_low, y, y_low)      ! the result for kind 8 and a small correction
+    real(r16), intent(in) :: x, x_low
+    real(r16), intent(out) :: y, y_low
+    real(r16) :: s, s_low, c, c_low, high, low, d
+    y = atan_r8(real(x, real64))
+    s = sin_series(y)
+    s_low = (y - s) + sin_rest(y)
+    c = cos_series(y)
+    c_low = (1 - c) + cos_rest(y)
+    call multiply(x, c, high, low)
+    d = (((high - s) + low) + (x*c_low + x_low*c - s_low))/(c + x*s)
+    y_low = d*(1 - d*d*inverse(3))
+  end subroutine find_atan
 
   pure elemental function atan2_r16(y, x) result(a)
     real(r16), intent(in) :: y, x
@@ -727,10 +797,33 @@ contains
     end if
   end function atan2_r16
 
-  pure elemental function asin_r16(x) result(y)
+  pure elemental function asin_r16(x) result(y)      ! by the tangent, x/root(1 - x*x), or its inverse
     real(r16), intent(in) :: x
-    real(r16) :: y
+    real(r16) :: y, a, square, rest, low, root, root_low, high, t, t_low
+    a = abs(x)
+    y = x
+    if (.not. a > 1.0e-20_r16) return
     y = atan2_r16(x, sqrt((1 - x)*(1 + x)))
+    if (.not. a < 1) return
+    call multiply(a, a, square, low)
+    rest = 1 - square
+    low = ((1 - rest) - square) - low
+    root = sqrt(rest)
+    call multiply(root, root, high, root_low)
+    root_low = (((rest - high) - root_low) + low)/(2*root)
+    if (a < 0.7_r16) then
+      t = a/root
+      call multiply(t, root, high, low)
+      t_low = (((a - high) - low) - t*root_low)/root
+      call find_atan(t, t_low, y, low)
+      y = sign(y + low, x)
+    else
+      t = root/a
+      call multiply(t, a, high, low)
+      t_low = (((root - high) - low) + root_low)/a
+      call find_atan(t, t_low, y, low)
+      y = sign(half_pi_1 - y + (half_pi_2 - low), x)
+    end if
   end function asin_r16
 
   pure elemental function acos_r16(x) result(y)
@@ -743,7 +836,7 @@ contains
 
   pure elemental function sinh_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, square
+    real(r16) :: y, square, low, other
     integer :: n
     if (abs(x) < 0.5_r16) then
       square = x*x
@@ -752,6 +845,11 @@ contains
         y = 1 + square*inverse(n)*inverse(n + 1)*y
       end do
       y = x*y
+    else if (abs(x) < 11000) then
+      call find_exp(abs(x), y, low)
+      other = quotient(1.0_r16, 0.0_r16, y, low)
+      square = y - other
+      y = sign(0.5_r16*(square + (((y - square) - other) + low)), x)
     else
       y = exp_r16(0.5_r16*abs(x))                    ! in two steps, because exp(x) can be too large
       y = sign(0.5_r16*y*y - 0.5_r16/y/y, x)
@@ -760,24 +858,56 @@ contains
 
   pure elemental function cosh_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y
-    y = exp_r16(0.5_r16*abs(x))
-    y = 0.5_r16*y*y + 0.5_r16/y/y
+    real(r16) :: y, low, other, sum
+    if (abs(x) < 11000) then
+      call find_exp(abs(x), y, low)
+      other = 1/y
+      sum = y + other
+      y = 0.5_r16*(sum + (((y - sum) + other) + low))
+    else
+      y = exp_r16(0.5_r16*abs(x))
+      y = 0.5_r16*y*y + 0.5_r16/y/y
+    end if
   end function cosh_r16
 
   pure elemental function tanh_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y
+    real(r16) :: y, low, other, above, below
     y = sign(1.0_r16, x)
-    if (.not. abs(x) >= 50) y = sinh_r16(x)/cosh_r16(x)
+    if (abs(x) >= 50) return
+    if (.not. abs(x) >= 0.5_r16) then
+      y = sinh_r16(x)/cosh_r16(x)
+      return
+    end if
+    call find_exp(abs(x), y, low)
+    other = quotient(1.0_r16, 0.0_r16, y, low)
+    above = y - other
+    below = y + other
+    y = sign(quotient(above, ((y - above) - other) + low, below, ((y - below) + other) + low), x)
   end function tanh_r16
 
   pure elemental function asinh_r16(x) result(y)
     real(r16), intent(in) :: x
-    real(r16) :: y, a
+    real(r16) :: y, a, square, low, one_more, root, sum
     a = abs(x)
-    if (a > 1.0e30_r16) y = log_r16(a) + ln2
-    if (.not. a > 1.0e30_r16) y = log_plus_1(a + a*a/(1 + sqrt(1 + a*a)))
+    if (a > 1.0e30_r16) then
+      y = log_r16(a) + ln2
+    else if (a > 0.5_r16) then                       ! log(a + root), with what the root and the sum lose
+      call multiply(a, a, square, low)
+      one_more = 1 + square
+      if (square > 1) low = low + ((square - one_more) + 1)
+      if (.not. square > 1) low = low + ((1 - one_more) + square)
+      root = sqrt(one_more)
+      call multiply(root, root, square, sum)
+      low = (((one_more - square) - sum) + low)/(2*root)
+      sum = root + a
+      low = low + ((root - sum) + a)
+      y = log_r16(sum)
+      call find_exp(y, one_more, root)
+      y = y + (((sum - one_more) - root) + low)/sum
+    else
+      y = log_plus_1(a + a*a/(1 + sqrt(1 + a*a)))
+    end if
     y = sign(y, x)
   end function asinh_r16
 

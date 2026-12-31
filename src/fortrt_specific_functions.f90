@@ -11,12 +11,38 @@ module fortrt_specific_functions
             specific_cabs, specific_ccos, specific_cexp, specific_clog, specific_conjg, specific_csin, specific_csqrt, &
             specific_amod, specific_atan2, specific_dim, specific_sign, specific_dmod, specific_datan2, specific_ddim, &
             specific_dsign, specific_dprod, specific_iabs, specific_mod, specific_idim, specific_isign, specific_nint, &
-            specific_idnint, specific_len, specific_index
+            specific_idnint, specific_len, specific_index, specific_log, specific_log10, &
+            specific_derf, specific_derfc
   public :: specific_acosh, specific_dacosh, specific_asinh, specific_dasinh, specific_atanh, specific_datanh, &
             specific_dimag, specific_dconjg, specific_zcos, specific_zexp, specific_zlog, specific_zsin, specific_zsqrt, &
             specific_cdcos, specific_cdexp, specific_cdlog, specific_cdsin, specific_cdsqrt, specific_zabs, specific_cdabs
 
 contains
+
+  ! These are no specific names, but other compilers take them as arguments: those of the default kind
+  elemental function specific_log(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = log(x)
+  end function specific_log
+
+  elemental function specific_log10(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = log10(x)
+  end function specific_log10
+
+  elemental function specific_derf(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = erf(x)
+  end function specific_derf
+
+  elemental function specific_derfc(x) result(y)
+    real(real64), intent(in) :: x
+    real(real64) :: y
+    y = erfc(x)
+  end function specific_derfc
 
   elemental function specific_abs(x) result(y)
     real(real32), intent(in) :: x

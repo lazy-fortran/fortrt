@@ -11,7 +11,7 @@ module fortrt_boxes
   public :: fortrt_copy_memory
   public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, reach, copy_elements, close_up, &
             narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, &
-            rank_or_star, fortrt_give_memory, fill_elements
+            rank_or_star, fortrt_give_memory, fill_elements, packed_closure
 
   type :: fortrt_box
     integer(int64) :: address                        !! 0: not allocated or associated
@@ -24,6 +24,7 @@ module fortrt_boxes
   end type fortrt_box
   integer, parameter :: lower = 1, extent = 2, stride = 3
   real(real64), parameter :: most_bytes = 2.0_real64**47       !! of a process
+  integer(int64) :: closures(0:1023) = 0             !! addresses of pairs that packed_closure has made
   integer, parameter :: rule_size = 0, rule_lower = 1, rule_one = 3
 
   interface
@@ -96,6 +97,32 @@ contains
       call fortrt_copy_memory(result%address + (k - 1)*bytes, transfer(c_loc(value), value), int(bytes, int64))
     end do
   end subroutine bounds
+
+  !> A procedure with a second word, that is the memory of the procedure around it, as one word: 1 behind the address of a pair of
+  !> both. The same pair is found again. Threads do no harm here: at worst one of them makes a pair once more
+  function packed_closure(code, link) result(word)
+    integer(int64), value :: code, link
+    integer(int64) :: word, address
+    integer(int64), target :: pair(2)
+    integer :: place
+    if (link == 0 .or. code == 0) then
+      word = code
+      return
+    end if
+    place = int(iand(ieor(ishft(code, -2), ishft(link, -4)), 1023_int64))
+    address = closures(place)
+    if (address /= 0) then
+      call fortrt_copy_memory(transfer(c_loc(pair), address), address, 16_int64)
+      if (pair(1) /= code .or. pair(2) /= link) address = 0
+    end if
+    if (address == 0) then
+      pair = [code, link]
+      call fortrt_take_memory(16_int64, address)
+      call fortrt_copy_memory(address, transfer(c_loc(pair), address), 16_int64)
+      closures(place) = address
+    end if
+    word = address + 1
+  end function packed_closure
 
   subroutine copy_bytes(to, from, bytes)             ! addresses
     integer(int64), intent(in) :: to, from, bytes

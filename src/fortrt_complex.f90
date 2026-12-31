@@ -1,16 +1,19 @@
 !> The intrinsic functions of complex numbers. Each part comes from correctly rounded real functions. Branch cuts and signs of
 !> zeros are those of the standard (W. Kahan, Branch cuts for complex elementary functions, 1987).
 module fortrt_complex
-  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use, intrinsic :: iso_fortran_env, only: int64, real32, real64
   use fortrt_elementary, only: exp_r8, log_r8, sin_r8, cos_r8
   use fortrt_mathematics, only: atan2_r8, sinh_r8, cosh_r8, tan_r8, tanh_r8, hypot_r8, asinh_r8, asin_r8, acos_r8, acosh_r8
   use fortrt_model, only: exponent_r8, scale_r8
   use fortrt_pairs, only: pair, operator(+), exact_sum, exact_product, log_pair, value
+  use fortrt_wide_complex, only: power_c16_c16
   implicit none
   private
   public :: abs_c8, exp_c8, log_c8, sqrt_c8, sin_c8, cos_c8, tan_c8, sinh_c8, cosh_c8, tanh_c8, asin_c8, acos_c8, atan_c8, &
-            asinh_c8, acosh_c8, atanh_c8, power_c8_i8, power_c8_c8, quotient_c8
+            asinh_c8, acosh_c8, atanh_c8, power_c8_i8, power_c8_c8, power_c4_c4, quotient_c8, &
+            power_c4_i8, quotient_c4
 
+  integer, parameter :: r16 = 16
   real(real64), parameter :: half_pi = 1.5707963267948966_real64
   real(real64), parameter :: exp_limit = 700, tanh_limit = 22, tan_limit = 1.0e8_real64   ! where other formulas hold
   real(real64), parameter :: large = 1.0e140_real64, small = 1.0e-140_real64              ! their squares are normal numbers
@@ -40,6 +43,23 @@ contains
     real(real64) :: r
     r = value(exact_product(1 - x, 1 + x) + (-y*y))
   end function one_less_squares
+
+  pure elemental function power_c8_c8(z, p) result(w)            ! the same bits as a constant
+    complex(real64), intent(in) :: z, p
+    complex(real64) :: w
+    w = cmplx(power_c16_c16(cmplx(z, kind=r16), cmplx(p, kind=r16)), kind=real64)
+  end function power_c8_c8
+
+  pure elemental function power_c4_c4(z, p) result(w)            ! in kind 8, so that the last step alone rounds
+    complex(real32), intent(in) :: z, p
+    complex(real32) :: w
+    if (abs(real(z)) <= 0 .and. abs(aimag(z)) <= 0) then
+      w = (0.0_real32, 0.0_real32)
+      if (abs(real(p)) <= 0 .and. abs(aimag(p)) <= 0) w = (1.0_real32, 0.0_real32)
+    else
+      w = cmplx(exp_c8(cmplx(p, kind=real64)*log_c8(cmplx(z, kind=real64))), kind=real32)
+    end if
+  end function power_c4_c4
 
   ! ------ From here on tools/make_wide.f90 writes the functions for kind 16
 
@@ -240,16 +260,12 @@ contains
   pure elemental function quotient_c8(a, b) result(w)
     complex(real64), intent(in) :: a, b
     complex(real64) :: w
-    real(real64), parameter :: least = 1.0e-280_real64, most = 1.0e280_real64
-    real(real64) :: a_real, a_imaginary, b_real, b_imaginary, square, other
-    a_real = real(a)
-    a_imaginary = aimag(a)
-    b_real = real(b)
-    b_imaginary = aimag(b)
-    square = b_real*b_real + b_imaginary*b_imaginary
-    other = a_real*a_real + a_imaginary*a_imaginary
-    if (min(square, other) > least .and. max(square, other) < most) then     ! so short that the compiler puts it into loops
-      w = whole((a_real*b_real + a_imaginary*b_imaginary)/square, (a_imaginary*b_real - a_real*b_imaginary)/square)
+    real(real64), parameter :: least = 1.0e-150_real64, most = 1.0e150_real64
+    real(real64) :: largest, other
+    largest = max(abs(real(b)), abs(aimag(b)))
+    other = max(abs(real(a)), abs(aimag(a)))
+    if (min(largest, other) > least .and. max(largest, other) < most) then
+      w = plain_quotient(a, b)
     else
       w = far_quotient(a, b)
     end if
@@ -276,12 +292,19 @@ contains
     end if
   end function far_quotient
 
-  pure elemental function plain_quotient(a, b) result(w)
+  pure elemental function plain_quotient(a, b) result(w)         ! as gfortran: through the ratio of the parts of b
     complex(real64), intent(in) :: a, b
     complex(real64) :: w
-    real(real64) :: square
-    square = real(b)*real(b) + aimag(b)*aimag(b)
-    w = whole((real(a)*real(b) + aimag(a)*aimag(b))/square, (aimag(a)*real(b) - real(a)*aimag(b))/square)
+    real(real64) :: ratio, divisor
+    if (abs(real(b)) < abs(aimag(b))) then
+      ratio = real(b)/aimag(b)
+      divisor = real(b)*ratio + aimag(b)
+      w = whole((real(a)*ratio + aimag(a))/divisor, (aimag(a)*ratio - real(a))/divisor)
+    else
+      ratio = aimag(b)/real(b)
+      divisor = aimag(b)*ratio + real(b)
+      w = whole((aimag(a)*ratio + real(a))/divisor, (aimag(a) - real(a)*ratio)/divisor)
+    end if
   end function plain_quotient
 
   pure elemental function power_c8_i8(z, n) result(w)
@@ -291,24 +314,49 @@ contains
     integer(int64) :: rest
     w = (1.0_real64, 0.0_real64)
     square = z
+    if (n < 0) square = quotient_c8((1.0_real64, 0.0_real64), z)
     rest = abs(n)
     do while (rest > 0)
       if (btest(rest, 0)) w = w*square
       rest = shiftr(rest, 1)
       if (rest > 0) square = square*square
     end do
-    if (n < 0) w = quotient_c8((1.0_real64, 0.0_real64), w)
   end function power_c8_i8
 
-  pure elemental function power_c8_c8(z, p) result(w)
-    complex(real64), intent(in) :: z, p
-    complex(real64) :: w
-    if (abs(real(z)) <= 0 .and. abs(aimag(z)) <= 0) then
-      w = (0.0_real64, 0.0_real64)
-      if (abs(real(p)) <= 0 .and. abs(aimag(p)) <= 0) w = (1.0_real64, 0.0_real64)
+  pure elemental function quotient_c4(a, b) result(w)            ! rounded as by gfortran
+    complex(real32), intent(in) :: a, b
+    complex(real32) :: w
+    real(real32), parameter :: least = 1.0e-18_real32, most = 1.0e18_real32
+    real(real32) :: ratio, divisor, largest, other
+    largest = max(abs(real(b)), abs(aimag(b)))
+    other = max(abs(real(a)), abs(aimag(a)))
+    if (.not. (min(largest, other) > least .and. max(largest, other) < most)) then
+      w = cmplx(quotient_c8(cmplx(a, kind=real64), cmplx(b, kind=real64)), kind=real32)
+    else if (abs(real(b)) < abs(aimag(b))) then
+      ratio = real(b)/aimag(b)
+      divisor = real(b)*ratio + aimag(b)
+      w = cmplx((real(a)*ratio + aimag(a))/divisor, (aimag(a)*ratio - real(a))/divisor, real32)
     else
-      w = exp_c8(p*log_c8(z))
+      ratio = aimag(b)/real(b)
+      divisor = aimag(b)*ratio + real(b)
+      w = cmplx((aimag(a)*ratio + real(a))/divisor, (aimag(a) - real(a)*ratio)/divisor, real32)
     end if
-  end function power_c8_c8
+  end function quotient_c4
+
+  pure elemental function power_c4_i8(z, n) result(w)
+    complex(real32), intent(in) :: z
+    integer(int64), intent(in) :: n
+    complex(real32) :: w, square
+    integer(int64) :: rest
+    w = (1.0_real32, 0.0_real32)
+    square = z
+    if (n < 0) square = quotient_c4((1.0_real32, 0.0_real32), z)
+    rest = abs(n)
+    do while (rest > 0)
+      if (btest(rest, 0)) w = w*square
+      rest = shiftr(rest, 1)
+      if (rest > 0) square = square*square
+    end do
+  end function power_c4_i8
 
 end module fortrt_complex

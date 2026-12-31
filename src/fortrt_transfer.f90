@@ -12,8 +12,9 @@ module fortrt_transfer
   use fortrt_number, only: read_number, write_number
   use fortrt_stop, only: fail, warn
   use fortrt_wide_texts, only: code_at, put_code, encode, decode
+  use fortrt_wide, only: half_number, half_bits, half_of_double
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, read_wide
-  use fortrt_units, only: unit, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
+  use fortrt_units, only: unit, units, find_unit, new_unit, connect, disconnect, finish_all, flush_unit, read_line, read_block, &
                           read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
                           back_one_line, back_one_block, end_here, clear_unit, f_input, f_output, f_error, f_internal, &
                           a_sequential, a_direct, a_stream
@@ -22,7 +23,7 @@ module fortrt_transfer
   private
   public :: begin, set_number, set_text, set_internal, set_wide_internal, set_format, wants_defined, open_defined, &
                close_defined, start,  item, items, get_number, get_text, finish, finish_program
-  public :: state, now, o_write, b_character, b_wide_text, b_unsigned, b_kind_10, is_kind_10, put, end_line, next_line, &
+  public :: state, now, o_write, b_complex, b_character, b_wide_text, b_unsigned, b_kind_10, is_kind_10, put, end_line, next_line, &
                next_letter, letter_behind, step, skip_to_value, is_comma, &
             integer_at, write_list_item, read_list_item, set_error, large_text, join_next_line     ! for fortrt_namelist
 
@@ -98,6 +99,7 @@ module fortrt_transfer
     type(edit_record) :: edit = edit_record(' ', -1, -1, -1)
     logical :: found_edit = .false.
     logical :: has_old_widths = .false.              ! i means i12
+    logical :: has_least_widths = .false.            ! or i0, as for flang
     logical :: has_dollar = .false.                  ! the end of the format does not end the line
     ! Lists
     integer :: values = 0                            ! so far
@@ -110,7 +112,7 @@ module fortrt_transfer
     ! open, close, inquire
     character(len=:), allocatable :: file
     character(len=1) :: file_status = 'U', access = ' ', form = ' ', place = ' ', action = ' '
-    logical :: is_utf8 = .false., is_asynchronous = .false.
+    logical :: is_utf8 = .false., has_encoding = .false., is_asynchronous = .false.
     integer(int64) :: transfer = -1                  ! that WAIT names with id=
     logical :: is_turned = .false.                   !! convert='big_endian'
     character(len=1) :: carriage = 'L', share = ' '
@@ -185,6 +187,7 @@ contains
       state(now)%transfer = value
     case (s_old_widths)
       state(now)%has_old_widths = .true.
+      state(now)%has_least_widths = value == 2
     case (s_unsigned_zeros)
       state(now)%mode%has_unsigned_zeros = .true.
     case (s_convert)
@@ -269,6 +272,10 @@ contains
       if (letter == 'A') state(now)%place = 'P'      ! append, an old form
     case (s_form)
       state(now)%form = letter
+      if (letter == 'B') then                        ! binary: a stream for ifort and flang
+        state(now)%form = 'U'
+        state(now)%access = 'T'
+      end if
     case (s_position)
       if (state(now)%access == 'A' .and. second_letter(text) /= 'P') &
         call set_error(5002, 'Conflicting ACCESS and POSITION flags in OPEN statement')
@@ -278,6 +285,7 @@ contains
       if (large_text(text) == 'READWRITE') state(now)%action = 'B'
     case (s_encoding)
       state(now)%is_utf8 = letter == 'U'
+      state(now)%has_encoding = .true.
     case (s_asynchronous)
       state(now)%is_asynchronous = letter == 'Y'
     case (s_convert)
@@ -328,7 +336,7 @@ contains
       words = 'SEQUENTIAL,DIRECT,STREAM,APPEND'
     case (s_form)
       name = 'FORM'
-      words = 'FORMATTED,UNFORMATTED'
+      words = 'FORMATTED,UNFORMATTED,BINARY'
     case (s_position)
       name = 'POSITION'
       words = 'ASIS,REWIND,APPEND'
@@ -489,8 +497,13 @@ contains
       call find_edit(.true.)
       if (state(now)%edit%letter /= 'Y') call set_error(5006, no_procedure)
       call find_defined_kind()
-    else if (state(now)%is_list .and. state(now)%operation == o_read) then
+    else if (state(now)%is_list .and. state(now)%operation == o_read .and. state(now)%status == 0) then
       call skip_to_value()
+      if (state(now)%status == -1 .and. state(now)%is_child) then        ! the procedure perhaps reads nothing
+        state(now)%status = 0
+        deallocate (state(now)%message)
+        unit(state(now)%u)%is_behind_end = .false.
+      end if
     else if (state(now)%is_list) then
       call put(' ')
       state(now)%is_behind_text = .false.
@@ -592,7 +605,7 @@ contains
     if (allocated(state(around)%box)) state(now)%box = state(around)%box
     state(now)%element = state(around)%element
     state(now)%has_pad = state(around)%has_pad
-    if (.not. state(now)%has_delimiter) then
+    if (.not. state(now)%has_delimiter .and. state(around)%has_delimiter) then       ! not that of a namelist by itself
       state(now)%delimiter = state(around)%delimiter
       state(now)%has_delimiter = state(around)%has_delimiter
     end if
@@ -623,7 +636,11 @@ contains
     if (state(now)%operation == o_length) return
     is_reading = state(now)%operation == o_read
     if (state(now)%status /= 0) return
-    if (now > 1 .and. state(now)%has_number) then
+    if (.not. state(now)%has_number .and. .not. state(now)%is_internal) then
+      state(now)%number = 6
+      if (is_reading) state(now)%number = 5
+    end if
+    if (now > 1 .and. .not. state(now)%is_internal) then
       if (state(now - 1)%has_child .and. state(now - 1)%child_number == state(now)%number) then
         call start_child()
         state(now)%is_started = .true.
@@ -637,10 +654,6 @@ contains
       unit(u)%is_utf8 = state(now)%is_wide
       call start_line(u)
     else
-      if (.not. state(now)%has_number) then
-        state(now)%number = 6
-        if (is_reading) state(now)%number = 5
-      end if
       u = find_unit(state(now)%number)
       if (u == 0 .and. state(now)%number < 0) then
         call set_error(5002, 'Unit number is negative and unit was not already opened with OPEN(NEWUNIT=...)')
@@ -1145,6 +1158,8 @@ contains
     integer(int64), intent(in) :: address, bytes
     type(any_real) :: value
     select case (bytes)
+    case (2)                                         ! as those with 4 bytes
+      value = real_of(real(half_number(int(bits_at(address, bytes), int32)), real64), 4)
     case (4)
       value = real_of(real(transfer(int(integer_at(address, bytes), int32), 0.0_real32), real64), 4)
     case (8)
@@ -1182,14 +1197,18 @@ contains
       if (ok) call store_integer(int(transfer(short, 0_int32), int64), bytes, address)
       return
     end if
-    if (bytes == 8) then
+    if (bytes <= 8) then
       call read_number(text, value, ok)
       if (.not. ok) then
         value = transfer(9218868437227405312_int64, value)
         if (text(1:1) == '-') value = -value
         ok = .true.
       end if
-      if (ok) call store_integer(transfer(value, 0_int64), bytes, address)
+      if (ok .and. bytes == 2) then
+        call store_integer(int(half_bits(half_of_double(value)), int64), bytes, address)
+      else if (ok) then
+        call store_integer(transfer(value, 0_int64), bytes, address)
+      end if
       return
     end if
     if (scan(text, '0123456789') == 0) then          ! Inf, NaN
@@ -1557,6 +1576,7 @@ contains
     integer :: k
     k = min(64 - leadz(bytes), 5)       ! 1 for a byte, 5 for 16
     if (index('IBOZ', edit%letter) > 0) edit%width = whole(k)
+    if (state(now)%has_least_widths .and. index('IBOZ', edit%letter) > 0) edit%width = 0
     if (index('FEDG', edit%letter) == 0 .or. k < 3) return
     edit%width = real_widths(k)
     edit%digits = digits(k)
@@ -1629,6 +1649,8 @@ contains
     integer(int64), intent(in) :: address, bytes
     logical :: answer
     select case (bytes)
+    case (2)
+      answer = iand(ishft(bits_at(address, bytes), -10), 31_int64) /= 31
     case (4)
       answer = iand(ishft(bits_at(address, bytes), -23), 255_int64) /= 255
     case (8)
@@ -1704,6 +1726,33 @@ contains
     if (answer .or. .not. state(now)%advances) call set_error(-2, 'End of record')
   end function is_too_short
 
+  function has_text_behind() result(answer)          ! gfortran reads a character variable without the blanks at its end
+    logical :: answer
+    integer :: u, i
+    u = state(now)%u
+    answer = .false.
+    do i = unit(u)%position + 1, unit(u)%length
+      if (unit(u)%line(i:i) /= ' ') answer = .true.
+    end do
+  end function has_text_behind
+
+  function item_width(most) result(width)            ! blanks and what stands behind them up to a blank or comma
+    integer, intent(in) :: most
+    integer :: width, u, p
+    u = state(now)%u
+    p = unit(u)%position
+    width = 0
+    do while (width < most .and. p + width < unit(u)%length)
+      if (unit(u)%line(p + width + 1:p + width + 1) /= ' ') exit
+      width = width + 1
+    end do
+    do while (width < most .and. p + width < unit(u)%length)
+      if (index(' ,;/', unit(u)%line(p + width + 1:p + width + 1)) > 0) exit
+      width = width + 1
+    end do
+    width = max(width, 1)
+  end function item_width
+
   subroutine read_field(edit, base, bytes, address)
     type(edit_record), intent(in) :: edit
     integer, intent(in) :: base
@@ -1711,7 +1760,7 @@ contains
     integer(int64) :: value, high
     integer :: n, width, i, u, p
     logical :: ok
-    if (edit%width == 0) then
+    if (edit%width == 0 .and. .not. (state(now)%has_least_widths .and. index('IBOZ', edit%letter) > 0)) then
       if (index('IBOZ', edit%letter) > 0) call set_format_error('Positive integer required in format', state(now)%width_at)
       if (edit%letter /= 'L') call set_format_error('Zero width in format descriptor', state(now)%width_at)
       if (state(now)%status /= 0) return
@@ -1738,6 +1787,8 @@ contains
     end if
     width = edit%width
     if (width <= 0) width = max(min(unit(state(now)%u)%length - unit(state(now)%u)%position, 40), 1)
+    if (edit%width <= 0 .and. edit%letter == 'L') width = 1
+    if (edit%width == 0) width = item_width(width)
     call take_field(width, n)
     if (n < 0) return
     select case (edit%letter)
@@ -1749,7 +1800,13 @@ contains
       if (ok) call store_integer(value, min(bytes, 8_int64), address)
       if (ok .and. bytes > 8) call store_integer(high, bytes - 8, address + 8)
     case ('I')
+      ok = .false.
+      if (n > 0) ok = field(n:n) == ' '
+      if (ok .and. state(now)%is_internal) ok = has_text_behind()
       call close_blanks(n)
+      if (n == 1 .and. ok) then                      ! a sign with blanks behind it is 0 for gfortran
+        if (field(1:1) == '-' .or. field(1:1) == '+') field(1:1) = '0'
+      end if
       if (n == 0) then
         n = 1
         field(1:1) = '0'
@@ -1765,7 +1822,8 @@ contains
     case ('L')
       call set_error(5010, 'Bad value on logical read')
     case ('I')
-      if (verify(field(1:n), ' +-0123456789') == 0) call set_error(5011, 'Value overflowed during integer read')
+      if (verify(field(1:n), ' +-0123456789') == 0 .and. scan(field(1:n), '0123456789') > 0) &
+        call set_error(5011, 'Value overflowed during integer read')
       call set_error(5010, 'Bad value during integer read')
     case ('B', 'O', 'Z')
       call set_error(5010, 'Bad value during integer read')
@@ -2137,6 +2195,23 @@ contains
   subroutine write_list_item(base, bytes, address)
     integer, intent(in) :: base
     integer(int64), intent(in) :: bytes, address
+    character(:), allocatable :: item
+    integer :: u, first
+    u = state(now)%u
+    first = unit(u)%length
+    call put_list_item(base, bytes, address)
+    if (.not. state(now)%is_internal .or. state(now)%is_wide .or. state(now)%is_group .or. first == 0) return
+    if (unit(u)%length <= state(now)%element_bytes .or. state(now)%element + 1 >= state(now)%elements) return
+    item = unit(u)%line(first + 1:unit(u)%length)    ! it begins the next element
+    unit(u)%length = first
+    call end_line()
+    if (item(1:1) /= ' ') call put(' ')
+    call put(item)
+  end subroutine write_list_item
+
+  subroutine put_list_item(base, bytes, address)
+    integer, intent(in) :: base
+    integer(int64), intent(in) :: bytes, address
     type(edit_record) :: edit
     integer :: n, width
     logical :: is_plain_text
@@ -2172,12 +2247,12 @@ contains
     if (state(now)%is_group .and. (base /= b_real .or. state(now)%is_repeated)) field(1:n) = adjustl(field(1:n))
     if (state(now)%is_group .and. base == b_complex) n = len_trim(field(1:n))
     call put(field(1:n))
-  end subroutine write_list_item
+  end subroutine put_list_item
 
   function list_width(bytes) result(width)           ! of a real number
     integer(int64), intent(in) :: bytes
     integer :: width
-    width = 7 + 9*int(bytes)/4
+    width = 7 + 9*int(max(bytes, 4_int64))/4
     if (bytes == 10) width = 30
     if (bytes == 16) width = 45
   end function list_width
@@ -2650,7 +2725,7 @@ contains
       if (.not. is_same) call disconnect(u, .false.)
     end if
     if (is_same) then
-      call set_modes(u)
+      call change_modes(u)
       return
     end if
     call new_unit(u)
@@ -2742,6 +2817,19 @@ contains
     unit(u)%has_delimiter = state(now)%has_delimiter
   end subroutine set_modes
 
+  subroutine change_modes(u)                         ! of a unit that is open already: only what the statement gives
+    integer, intent(in) :: u
+    if (state(now)%decimal /= ' ') unit(u)%has_comma = state(now)%mode%has_comma
+    if (state(now)%sign /= ' ') unit(u)%sign = state(now)%sign
+    if (state(now)%mode%rounding /= ' ') unit(u)%rounding = state(now)%mode%rounding
+    if (state(now)%blank /= ' ') unit(u)%has_zeros = state(now)%mode%has_zeros
+    if (state(now)%pad /= ' ') unit(u)%has_pad = state(now)%has_pad
+    if (state(now)%has_encoding) unit(u)%is_utf8 = state(now)%is_utf8
+    if (.not. state(now)%has_delimiter) return
+    unit(u)%delimiter = state(now)%delimiter
+    unit(u)%has_delimiter = .true.
+  end subroutine change_modes
+
   subroutine go_to_end(u)
     use fortrt_system, only: file_size
     integer, intent(in) :: u
@@ -2788,6 +2876,14 @@ contains
       call find_late_error(u)
     end if
     if (state(now)%status /= 0) return
+    if (unit(u)%file == f_input .and. state(now)%operation == o_rewind) then
+      call move_to(u, 0_int64)                       ! the standard input can be a file
+      unit(u)%is_open_line = .false.
+      unit(u)%length = 0
+      unit(u)%position = 0
+      unit(u)%is_behind_end = .false.
+      return
+    end if
     if (unit(u)%file < 0) return
     if (unit(u)%access == a_direct) then
       if (state(now)%operation == o_rewind) call set_error(5002, 'Cannot REWIND a file opened for DIRECT access')
@@ -2837,7 +2933,7 @@ contains
       state(now)%exists = can_use(state(now)%file, 0)
       i = find_unit(6)
       call find_file(state(now)%file, device, number)
-      do i = 1, size(unit)
+      do i = 1, units
         if (.not. unit(i)%is_open .or. .not. allocated(unit(i)%name) .or. unit(i)%file < 0) cycle
         call find_file(unit(i)%name, other_device, other_number)
         if (unit(i)%name == state(now)%file .or. (number /= 0 .and. number == other_number .and. device == other_device)) &

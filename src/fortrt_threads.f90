@@ -73,7 +73,6 @@ module fortrt_threads
     integer(int64) :: total = 0, chunk = 0, part = 0, iteration = 0
     integer :: kind = 0
     integer :: sharers = 1, sharer = 0               !! threads that divide the loop, or teams
-    logical :: has_passed = .false.                  !! the ordered part of this iteration
     logical :: is_ordered = .false.
     ! Waiting for work
     integer(int32) :: work = 0                       !! changes when there is some
@@ -796,7 +795,6 @@ contains
     type(thread_record), pointer :: t
     call find_thread(t)
     t%iteration = iteration
-    t%has_passed = .false.
   end subroutine begin_iteration
 
   subroutine begin_ordered()                         !! after those of all iterations before
@@ -817,16 +815,12 @@ contains
     call keep_order()
   end subroutine wait_for_turn
 
-  subroutine end_ordered()
-    type(thread_record), pointer :: t
-    call find_thread(t)
-    if (associated(t%loop)) call pass_on(t)
+  subroutine end_ordered()                           !! the iteration keeps its turn, since it can have another ordered part
   end subroutine end_ordered
 
   subroutine pass_on(t)
     type(thread_record), pointer, intent(in) :: t
     integer(int32) :: before
-    t%has_passed = .true.
     call keep_order()
     t%loop%ordered = t%iteration + 1
     call add_one(t%loop%posts, before)
@@ -839,7 +833,7 @@ contains
     if (.not. associated(t%loop)) return
     if (allocated(t%loop%is_done)) then
       call post_iteration(t)
-    else if (.not. t%has_passed) then
+    else
       call wait_for_turn(t)
       call pass_on(t)
     end if

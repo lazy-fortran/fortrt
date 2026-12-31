@@ -8,7 +8,7 @@ module fortrt_units
   use fortrt_stop, only: fail
   implicit none
   private
-  public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
+  public :: unit_record, unit, units, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
   public :: read_memory
   public :: read_line, read_block, read_exactly, write_line, write_line_part, write_text, need, start_line, place_of, move_to, &
             back_one_line, &
@@ -19,27 +19,27 @@ module fortrt_units
   integer, parameter :: a_sequential = 1, a_direct = 2, a_stream = 3
   integer, parameter :: room = 65536
 
-  type :: unit_record
+  type :: unit_record                                !! clear_unit gives the first values
     logical :: is_open = .false.
     integer :: number = 0
     integer :: file = 0
-    integer :: access = a_sequential
-    logical :: is_formatted = .true., can_read = .true., can_write = .true., is_scratch = .false., has_open_form = .false.
-    logical :: has_comma = .false., has_zeros = .false., has_pad = .true.
-    character(len=1) :: delimiter = ' '
+    integer :: access
+    logical :: is_formatted, can_read, can_write, is_scratch = .false., has_open_form = .false.
+    logical :: has_comma = .false., has_zeros = .false., has_pad
+    character(len=1) :: delimiter
     logical :: has_delimiter = .false.
     logical :: is_utf8 = .false.
     logical :: is_asynchronous = .false.
     integer :: transfers = 0                         !! asynchronous ones so far. The last one has the number transfers - 1
     integer :: late_status = 0                       !! of an error in one of them, which WAIT or CLOSE says
     character(len=:), allocatable :: late_message
-    character(len=1) :: carriage = 'L'               !! what ends a line: L a line feed, N nothing, F the first letter says it
-    character(len=1) :: share = ' '                  !! R denyrw, N denynone
+    character(len=1) :: carriage                     !! what ends a line: L a line feed, N nothing, F the first letter says it
+    character(len=1) :: share                        !! R denyrw, N denynone
     logical :: is_protected = .false.                !! readonly: close does not delete the file
     logical :: is_turned = .false.                   !! the highest byte of a number without a format comes first
-    character(len=1) :: rounding = ' ', sign = ' '   !! sign: P, S, D as given, blank if not
+    character(len=1) :: rounding, sign               !! sign: P, S, D as given, blank if not
     integer(int64) :: record_bytes = 0
-    integer(int64) :: next_record = 1                !! of a direct file
+    integer(int64) :: next_record                    !! of a direct file
     character(len=:), allocatable :: name
     ! A part of the file
     character(len=:), allocatable :: buffer
@@ -53,13 +53,14 @@ module fortrt_units
     integer :: length = 0, position = 0              !! position: characters before the next one
     logical :: is_open_line = .false.                !! the last statement did not advance
     logical :: is_behind_end = .false.
-    character(len=1) :: place = 'A'                  !! asis, rewind or append in open, R behind rewind
+    character(len=1) :: place                        !! asis, rewind or append in open, R behind rewind
     integer(int64) :: line_start = 0                 !! place of the line that was read last
-    logical :: has_line_end = .true.                 !! not so for the last one of some files
+    logical :: has_line_end                          !! not so for the last one of some files
   end type unit_record
 
-  integer, parameter :: unit_limit = 100
+  integer, parameter :: unit_limit = 1000
   type(unit_record) :: unit(unit_limit)
+  integer :: units = 0                               ! the highest one that was in use
   logical :: is_started = .false.
 
 contains
@@ -73,6 +74,8 @@ contains
 
   subroutine open_standard(u, number, file)
     integer, intent(in) :: u, number, file
+    units = max(units, u)
+    call clear_unit(u)
     unit(u)%is_open = .true.
     unit(u)%number = number
     unit(u)%file = file
@@ -84,7 +87,7 @@ contains
     integer, intent(in) :: number
     integer :: u
     if (.not. is_started) call start_units()
-    do u = 1, unit_limit
+    do u = 1, units
       if (unit(u)%is_open .and. unit(u)%number == number .and. unit(u)%file /= f_internal) return
     end do
     u = 0
@@ -96,6 +99,7 @@ contains
     if (.not. is_started) call start_units()
     do u = 1, unit_limit
       if (.not. unit(u)%is_open) then
+        units = max(units, u)
         call clear_unit(u)
         unit(u)%is_open = .true.
         return
@@ -114,6 +118,7 @@ contains
     unit(u)%can_read = .true.
     unit(u)%can_write = .true.
     unit(u)%is_scratch = .false.
+    unit(u)%has_open_form = .false.
     unit(u)%has_comma = .false.
     unit(u)%sign = ' '
     unit(u)%has_zeros = .false.
@@ -135,6 +140,7 @@ contains
     unit(u)%used = 0
     unit(u)%at = 0
     unit(u)%is_changed = .false.
+    unit(u)%unchanged = 0
     unit(u)%has_written = .false.
     unit(u)%length = 0
     unit(u)%position = 0
@@ -196,7 +202,7 @@ contains
   subroutine finish_all()                            ! at the end of the program
     integer :: u
     if (.not. is_started) return
-    do u = 1, unit_limit
+    do u = 1, units
       if (unit(u)%is_open .and. unit(u)%file >= 0) call disconnect(u, .false.)
     end do
   end subroutine finish_all
@@ -206,7 +212,7 @@ contains
   subroutine flush_all()                             ! before another program starts
     integer :: u
     if (.not. is_started) return
-    do u = 1, unit_limit
+    do u = 1, units
       if (unit(u)%is_open .and. unit(u)%file >= 0) call flush_unit(u)
     end do
   end subroutine flush_all
@@ -233,6 +239,7 @@ contains
       return
     end if
     call flush_unit(u)
+    if (unit(u)%file == f_input) call set_place(0, place)      ! no effect for a pipe
     unit(u)%start = place
     unit(u)%used = 0
     unit(u)%at = 0
