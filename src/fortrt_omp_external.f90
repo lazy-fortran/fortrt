@@ -33,32 +33,38 @@ contains
     call omp_set_num_threads(num_threads)
   end subroutine external_set_num_threads
 
-  logical function external_in_parallel() bind(c, name='omp_in_parallel_')
-    external_in_parallel = omp_in_parallel()
+  integer function number_of(value)                  ! a logical result has another kind than c_bool, which only GNU allows with bind(c)
+    logical, intent(in) :: value
+    number_of = 0
+    if (value) number_of = 1
+  end function number_of
+
+  integer function external_in_parallel() bind(c, name='omp_in_parallel_')
+    external_in_parallel = number_of(omp_in_parallel())
   end function external_in_parallel
 
-  logical function external_in_final() bind(c, name='omp_in_final_')
-    external_in_final = omp_in_final()
+  integer function external_in_final() bind(c, name='omp_in_final_')
+    external_in_final = number_of(omp_in_final())
   end function external_in_final
 
-  logical function external_in_explicit_task() bind(c, name='omp_in_explicit_task_')
-    external_in_explicit_task = omp_in_explicit_task()
+  integer function external_in_explicit_task() bind(c, name='omp_in_explicit_task_')
+    external_in_explicit_task = number_of(omp_in_explicit_task())
   end function external_in_explicit_task
 
-  logical function external_get_dynamic() bind(c, name='omp_get_dynamic_')
-    external_get_dynamic = omp_get_dynamic()
+  integer function external_get_dynamic() bind(c, name='omp_get_dynamic_')
+    external_get_dynamic = number_of(omp_get_dynamic())
   end function external_get_dynamic
 
-  logical function external_get_nested() bind(c, name='omp_get_nested_')
-    external_get_nested = omp_get_nested()
+  integer function external_get_nested() bind(c, name='omp_get_nested_')
+    external_get_nested = number_of(omp_get_nested())
   end function external_get_nested
 
-  logical function external_get_cancellation() bind(c, name='omp_get_cancellation_')
-    external_get_cancellation = omp_get_cancellation()
+  integer function external_get_cancellation() bind(c, name='omp_get_cancellation_')
+    external_get_cancellation = number_of(omp_get_cancellation())
   end function external_get_cancellation
 
-  logical function external_is_initial_device() bind(c, name='omp_is_initial_device_')
-    external_is_initial_device = omp_is_initial_device()
+  integer function external_is_initial_device() bind(c, name='omp_is_initial_device_')
+    external_is_initial_device = number_of(omp_is_initial_device())
   end function external_is_initial_device
 
   subroutine external_set_dynamic(dynamic_threads) bind(c, name='omp_set_dynamic_')
@@ -204,9 +210,9 @@ contains
     call omp_unset_lock(lock)
   end subroutine external_unset_lock
 
-  logical function external_test_lock(lock) bind(c, name='omp_test_lock_')
+  integer function external_test_lock(lock) bind(c, name='omp_test_lock_')
     integer(omp_lock_kind), intent(inout) :: lock
-    external_test_lock = omp_test_lock(lock)
+    external_test_lock = number_of(omp_test_lock(lock))
   end function external_test_lock
 
   subroutine external_init_nest_lock(lock) bind(c, name='omp_init_nest_lock_')
