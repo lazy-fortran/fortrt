@@ -79,6 +79,23 @@ contains
   pure elemental function sqrt_c8(z) result(w)
     complex(real64), intent(in) :: z
     complex(real64) :: w
+    real(real64) :: r
+    r = max(abs(real(z)), abs(aimag(z)))
+    if (r > small .and. r < large) then
+      r = sqrt((abs(real(z)) + sqrt(real(z)*real(z) + aimag(z)*aimag(z)))*0.5_real64)
+      if (real(z) >= 0) then
+        w = whole(r, aimag(z)/(2*r))
+      else
+        w = whole(abs(aimag(z))/(2*r), sign(r, aimag(z)))
+      end if
+    else
+      w = far_sqrt(z)
+    end if
+  end function sqrt_c8
+
+  pure elemental function far_sqrt(z) result(w)
+    complex(real64), intent(in) :: z
+    complex(real64) :: w
     real(real64) :: x, y, factor, back, r
     x = real(z)
     y = aimag(z)
@@ -103,7 +120,7 @@ contains
     else
       w = whole(abs(y)/(2*r)*back, sign(r, y)*back)
     end if
-  end function sqrt_c8
+  end function far_sqrt
 
   pure elemental function sin_c8(z) result(w)
     complex(real64), intent(in) :: z
@@ -223,14 +240,28 @@ contains
   pure elemental function quotient_c8(a, b) result(w)
     complex(real64), intent(in) :: a, b
     complex(real64) :: w
+    real(real64), parameter :: least = 1.0e-280_real64, most = 1.0e280_real64
+    real(real64) :: a_real, a_imaginary, b_real, b_imaginary, square, other
+    a_real = real(a)
+    a_imaginary = aimag(a)
+    b_real = real(b)
+    b_imaginary = aimag(b)
+    square = b_real*b_real + b_imaginary*b_imaginary
+    other = a_real*a_real + a_imaginary*a_imaginary
+    if (min(square, other) > least .and. max(square, other) < most) then     ! so short that the compiler puts it into loops
+      w = whole((a_real*b_real + a_imaginary*b_imaginary)/square, (a_imaginary*b_real - a_real*b_imaginary)/square)
+    else
+      w = far_quotient(a, b)
+    end if
+  end function quotient_c8
+
+  pure elemental function far_quotient(a, b) result(w)
+    complex(real64), intent(in) :: a, b
+    complex(real64) :: w
     integer(int64) :: up, down
     real(real64) :: largest, x, y
     largest = max(abs(real(b)), abs(aimag(b)))
-    if (largest > small .and. largest < large .and. &
-        max(abs(real(a)), abs(aimag(a))) < large .and. max(abs(real(a)), abs(aimag(a))) > small) then
-      largest = real(b)*real(b) + aimag(b)*aimag(b)          ! as plain_quotient, without the time for a call
-      w = whole((real(a)*real(b) + aimag(a)*aimag(b))/largest, (aimag(a)*real(b) - real(a)*aimag(b))/largest)
-    else if (largest <= 0 .or. .not. largest <= huge(largest)) then
+    if (largest <= 0 .or. .not. largest <= huge(largest)) then
       w = whole(real(a)/largest, aimag(a)/largest)   ! infinite, 0 or not a number
       if (largest <= 0) w = whole(largest/largest, largest/largest)          ! by 0: not a number, as with gfortran
     else
@@ -243,7 +274,7 @@ contains
       y = scale_r8(aimag(w), down - up)
       w = whole(x, y)
     end if
-  end function quotient_c8
+  end function far_quotient
 
   pure elemental function plain_quotient(a, b) result(w)
     complex(real64), intent(in) :: a, b
