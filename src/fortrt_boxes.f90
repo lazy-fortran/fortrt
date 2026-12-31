@@ -9,7 +9,8 @@ module fortrt_boxes
   private
   public :: fortrt_box, lower, extent, stride
   public :: fortrt_copy_memory
-  public :: gather, scatter, is_same, keep_text, refit, make, make_result, count_elements, reach, copy_elements, close_up, &
+  public :: gather, scatter, is_same, keep_text, refit, make, new_memory, make_result, &
+            count_elements, reach, copy_elements, close_up, &
             narrow, element_of, new_array, address_of, copy_bytes, is_contiguous_any, bound, bounds, fortrt_take_memory, for_c, &
             rank_or_star, fortrt_give_memory, fill_elements, packed_closure
 
@@ -367,10 +368,17 @@ contains
     do k = 1, rank
       bytes = bytes*shape(k)
     end do
-    target%address = 0
-    if (bytes > most_bytes) return
-    call fortrt_take_memory(count_elements(target)*target%length, target%address)
+    target%address = new_memory(count_elements(target)*target%length, bytes)
   end subroutine make
+
+  !> Address of new memory, 0 if there is not enough. all_bytes: the same number, right even if it is too large for bytes
+  function new_memory(bytes, all_bytes) result(address)
+    integer(int64), intent(in) :: bytes
+    real(real64), intent(in) :: all_bytes
+    integer(int64) :: address
+    address = 0
+    if (all_bytes <= most_bytes) call fortrt_take_memory(bytes, address)
+  end function new_memory
 
   subroutine set_shape(target, length, rank, first, shape)
     type(fortrt_box), intent(inout) :: target
