@@ -228,7 +228,8 @@ contains
     largest = max(abs(real(b)), abs(aimag(b)))
     if (largest > small .and. largest < large .and. &
         max(abs(real(a)), abs(aimag(a))) < large .and. max(abs(real(a)), abs(aimag(a))) > small) then
-      w = plain_quotient(a, b)
+      largest = real(b)*real(b) + aimag(b)*aimag(b)          ! as plain_quotient, without the time for a call
+      w = whole((real(a)*real(b) + aimag(a)*aimag(b))/largest, (aimag(a)*real(b) - real(a)*aimag(b))/largest)
     else if (largest <= 0 .or. .not. largest <= huge(largest)) then
       w = whole(real(a)/largest, aimag(a)/largest)   ! infinite, 0 or not a number
       if (largest <= 0) w = whole(largest/largest, largest/largest)          ! by 0: not a number, as with gfortran
