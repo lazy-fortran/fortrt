@@ -259,9 +259,10 @@ contains
     if (x%kind > 8) answer = x%wide%class == c_zero
   end function is_zero
 
-  !> All digits of a wide number, abs(x) = 0.DIGITS 10**point
-  subroutine find_all_digits(x, digits, count, point)
+  !> The digits of a wide number, abs(x) = 0.DIGITS 10**point, of which so many are needed at least
+  subroutine find_all_digits(x, needed, digits, count, point)
     type(wide_number), intent(in) :: x
+    integer, intent(in) :: needed
     character(len=*), intent(inout) :: digits
     integer, intent(out) :: count, point
     character(len=1) :: digit(digit_limit)
@@ -270,7 +271,7 @@ contains
     point = 1
     digits(1:1) = '0'
     if (x%class == c_zero) return
-    call find_wide_digits(x, digit, count, point)
+    call find_wide_digits(x, max(needed, 1), digit, count, point)
     do i = 1, count
       digits(i:i) = digit(i)
     end do
@@ -315,6 +316,7 @@ contains
     integer, intent(out) :: length
     character(len=digit_limit) :: all
     integer :: count, i, point
+    type(wide_number) :: wide
     length = 0
     if (x%kind <= 8 .and. way == ' ' .and. places >= 0) then
       call write_fixed(abs(x%narrow), places, digits, count)
@@ -325,7 +327,8 @@ contains
       end do
       return
     end if
-    call find_all_digits(wide_of(x), all, count, point)
+    wide = wide_of(x)
+    call find_all_digits(wide, places + 2 + max(wide%exponent, -40000)*1234/4096, all, count, point)       ! 1234/4096 > log10(2)
     call cut_digits(all, count, point, point + places)
     if (max(point, 1) + places > len(digits)) return
     do i = min(point, 1), point + places
@@ -514,7 +517,7 @@ contains
     integer, intent(out) :: exponent
     character(len=digit_limit) :: all
     integer :: given, point, i
-    call find_all_digits(x, all, given, point)
+    call find_all_digits(x, count, all, given, point)
     call cut_digits(all, given, point, count)
     do i = 1, min(count, len(digits))
       digits(i:i) = '0'
