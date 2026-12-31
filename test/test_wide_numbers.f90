@@ -1,8 +1,9 @@
 !> The arithmetic with 113 and 64 bits, text in both directions and integers with 128 bits against those of the compiler.
 program test_wide_numbers
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+  use, intrinsic :: ieee_arithmetic, only: ieee_round_type, ieee_set_rounding_mode, ieee_nearest, ieee_up, ieee_down, ieee_to_zero
   use fortrt_wide_numbers
-  use fortrt_wide, only: operate, compare, root, from_real, to_real, from_integer, to_integer, operate_long, &
+  use fortrt_wide, only: operate, compare, root, from_real, to_real, from_integer, to_integer, change_kind, operate_long, &
                          compare_long, shift_long, long_to_real, long_from_real, &
                          long_to_wide, long_from_wide
   implicit none
@@ -29,6 +30,9 @@ program test_wide_numbers
     call check_root(anint(1.0e15_r16*fraction(a))**2)          ! exact, and its neighbours
     call check_root(nearest(anint(1.0e15_r16*fraction(a))**2 + 1, -1.0))
     call check_root(nearest(anint(1.0e15_r16*fraction(a))**2, 1.0))
+    call check_direction(ieee_up, ', upwards', a, b)
+    call check_direction(ieee_down, ', downwards', a, b)
+    call check_direction(ieee_to_zero, ', to zero', a, b)
     call check_order(a, b)
     call check_order(-a, -b)
     call check_order(a, nearest(a, 1.0))
@@ -106,6 +110,68 @@ contains
     if (expected /= expected) call report(same(transfer(c, a), expected), name)
     if (expected == expected) call report(all(c == transfer(expected, c)), name)      ! also the sign of 0
   end subroutine check_bits
+
+  !> The numbers are volatile, so that the compiler calculates all results anew in this direction
+  subroutine check_direction(direction, name, given_a, given_b)
+    type(ieee_round_type), intent(in) :: direction
+    character(*), intent(in) :: name
+    real(r16), intent(in) :: given_a, given_b
+    real(r16), volatile :: a, b, c, tiny_one, large
+    real(r10), volatile :: x, y, z
+    real(real64), volatile :: double
+    real(real32), volatile :: single
+    integer(int64) :: bits, wide(2)
+    integer :: k
+    a = given_a
+    b = given_b
+    tiny_one = scale(1.0_r16, -16490)
+    large = huge(large)
+    call ieee_set_rounding_mode(direction)
+    c = a + b
+    call check_bits((a), (b), 16, (c), 'a + b'//name)
+    c = a - b
+    call check_bits((a), (b), 17, (c), 'a - b'//name)
+    c = a - a
+    call check_bits((a), (a), 17, (c), 'a - a'//name)
+    c = a*b
+    call check_bits((a), (b), 18, (c), 'a*b'//name)
+    c = a/b
+    call check_bits((a), (b), 19, (c), 'a/b'//name)
+    c = tiny_one*a
+    call check_bits((tiny_one), (a), 18, (c), 'very small'//name)
+    c = large*a
+    call check_bits((large), (a), 18, (c), 'very large'//name)
+    double = real(a, real64)
+    call to_real(16, 8, bits, transfer((a), wide))
+    call report(bits == transfer((double), bits) .or. a /= a, 'real(a, 8)'//name)
+    single = real(a, real32)
+    call to_real(16, 4, bits, transfer((a), wide))
+    call report(int(bits, int32) == transfer((single), 1_int32) .or. a /= a, 'real(a, 4)'//name)
+    if (precision(1.0_r10) == 18) then
+      x = real(a, r10)
+      call change_kind(16, 10, wide, transfer((a), wide))
+      call check_short(wide, (x), 'real(a, 10)'//name)
+      y = real(b, r10)
+      do k = 16, 19
+        if (k == 16) z = x + y
+        if (k == 17) z = x - y
+        if (k == 18) z = x*y
+        if (k == 19) z = x/y
+        call operate(k, 10, wide, transfer((y), wide, 2), transfer((x), wide, 2))
+        call check_short(wide, (z), achar(iachar('0') + k - 16)//' of kind 10'//name)
+      end do
+    end if
+    call ieee_set_rounding_mode(ieee_nearest)
+  end subroutine check_direction
+
+  subroutine check_short(c, expected, name)
+    integer(int64), intent(in) :: c(2)
+    real(r10), intent(in) :: expected
+    character(*), intent(in) :: name
+    integer(int64) :: bits(2)
+    bits = transfer(expected, bits, 2)
+    call report((c(1) == bits(1) .and. iand(ieor(c(2), bits(2)), 65535_int64) == 0) .or. expected /= expected, name)
+  end subroutine check_short
 
   subroutine check_root(a)
     real(r16), intent(in) :: a

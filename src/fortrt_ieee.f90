@@ -434,8 +434,7 @@ contains
     type(fortrt_box), intent(in), optional :: x
     logical :: answer
     answer = round_value%number <= 4
-    if (.not. present(x)) return
-    if (x%length > 8) answer = round_value%number == 1       ! they always round to the nearest number
+    if (present(x)) answer = answer .and. x%length <= 16
   end function ieee_support_rounding_any
 
   pure function ieee_support_datatype_any(x) result(answer)

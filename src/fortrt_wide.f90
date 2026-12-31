@@ -47,24 +47,115 @@ contains
     call fortrt_set_float_state(state)
   end subroutine raise
 
+  !> 0: to the nearest number, 1: upwards, 2: downwards, 3: to zero. The additions show how the processor rounds, quicker than its
+  !> state. They also raise inexact
+  function direction() result(answer)
+    integer :: answer
+    real(real64), volatile :: more, less, one
+    one = 1
+    more = one + 2.0_real64**(-60)
+    less = one - 2.0_real64**(-60)
+    answer = 0
+    if (more > one) answer = 1
+    if (less < one) then
+      less = -one - 2.0_real64**(-60)
+      answer = merge(2, 3, less < -one)
+    end if
+  end function direction
+
+  function rounds_down() result(answer)              ! without raising inexact
+    logical :: answer
+    integer(int64) :: state
+    state = 0
+    call fortrt_get_float_state(state)
+    answer = ibits(state, 13, 2) == 1
+  end function rounds_down
+
+  !> Whether a result has to be further from zero than the exact number if it is not the same
+  function is_outwards(way, is_negative) result(answer)
+    integer, intent(in) :: way
+    logical, intent(in) :: is_negative
+    logical :: answer
+    answer = (way == 1 .and. .not. is_negative) .or. (way == 2 .and. is_negative)
+  end function is_outwards
+
+  !> c is the number of this kind nearest to x. It becomes the one that the direction of the rounding asks for
+  subroutine correct_direction(kind, x, c)
+    integer, intent(in) :: kind
+    type(wide_number), intent(in) :: x
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: y
+    integer :: way, side
+    way = direction()
+    if (way == 0) return
+    call unpack_wide(kind, c(1), c(2), y)
+    side = side_of(y, x)
+    if (side == 0) return
+    if (is_outwards(way, x%is_negative) .eqv. side > 0) return
+    if (side > 0) then                               ! to the neighbour closer to zero
+      if (kind == 16) then
+        if (c(1) == 0) c(2) = c(2) - 1
+        c(1) = c(1) - 1
+      else
+        c(1) = c(1) - 1
+        if (c(1) == huge(c)) then                    ! the first bit is gone
+          if (iand(c(2), 32767_int64) > 1) c(1) = -1
+          c(2) = c(2) - 1
+        end if
+      end if
+    else if (kind == 16) then
+      c(1) = c(1) + 1
+      if (c(1) == 0) c(2) = c(2) + 1
+    else
+      c(1) = c(1) + 1
+      if (c(1) == 0) then
+        c(1) = top_bit
+        c(2) = c(2) + 1
+      else if (c(1) == top_bit .and. iand(c(2), 32767_int64) == 0) then
+        c(2) = c(2) + 1
+      end if
+    end if
+  end subroutine correct_direction
+
+  !> 1: y is further from zero than x, -1: closer to zero, 0: the same number
+  function side_of(y, x) result(side)
+    type(wide_number), intent(in) :: y, x
+    integer :: side
+    side = 1
+    if (y%class == c_infinite) return
+    side = -1
+    if (y%class == c_zero) return
+    if (y%exponent /= x%exponent) then
+      side = sign(1, y%exponent - x%exponent)
+    else if (y%high /= x%high) then
+      side = merge(-1, 1, is_below(y%high, x%high))
+    else if (y%low /= x%low) then
+      side = merge(-1, 1, is_below(y%low, x%low))
+    else
+      side = 0
+    end if
+  end function side_of
+
   subroutine pack_result(kind, x, c)
     integer, intent(in) :: kind
     type(wide_number), intent(in) :: x
     integer(int64), intent(inout) :: c(2)
     type(wide_number) :: packed
-    real(real64), volatile :: large
     integer :: exponent
     call pack_wide(kind, x, c(1), c(2))
     if (x%class /= c_finite) return
     exponent = x%exponent + bias
     if (exponent < 1) then
       call unpack_wide(kind, c(1), c(2), packed)
-      if (packed%high /= x%high .or. packed%low /= x%low) call raise(ior(underflow, inexact))
+      if (packed%high /= x%high .or. packed%low /= x%low) then
+        call correct_direction(kind, x, c)
+        call raise(ior(underflow, inexact))
+      end if
     else if (iand(ishft(c(2), merge(0, -48, kind == 10)), int(infinite, int64)) == infinite) then
+      call correct_direction(kind, x, c)
       call raise(ior(overflow, inexact))
     else if (merge(x%low, iand(x%low, 32767_int64), kind == 10) /= 0) then
-      large = 1                                      ! the processor raises inexact here, quicker than raise does
-      large = large + 2.0_real64**(-60)
+      call correct_direction(kind, x, c)
     end if
   end subroutine pack_result
 
@@ -91,6 +182,7 @@ contains
     case default
       call divide_numbers(x, y, z)
     end select
+    if (z%class == c_zero .and. operation <= o_subtract .and. (x%is_negative .neqv. y%is_negative)) z%is_negative = rounds_down()
     if (z%class == c_nan .and. x%class /= c_nan .and. y%class /= c_nan) call raise(invalid)
     if (z%class == c_infinite .and. x%class /= c_infinite .and. y%class /= c_infinite) call raise(divided_by_zero)
     call pack_result(kind, z, c)
@@ -135,7 +227,7 @@ contains
     end if
     if (high == 0) then                              ! a - a
       c(1) = 0
-      c(2) = 0
+      c(2) = merge(top_bit, 0_int64, rounds_down())
       is_done = .true.
       return
     end if
@@ -150,22 +242,24 @@ contains
     integer, intent(in) :: exponent
     integer(int64), intent(inout) :: c(2)
     integer(int64) :: high, low, rest
-    real(real64), volatile :: large
+    integer :: way
+    logical :: is_up
     high = high_bits
     low = low_bits
     rest = iand(low, 7_int64)
     low = ishft(low, -3)
-    if (rest > 4 .or. (rest == 4 .and. iand(low, 1_int64) == 1)) then
+    is_up = rest > 4 .or. (rest == 4 .and. iand(low, 1_int64) == 1)
+    if (rest /= 0) then
+      way = direction()
+      if (way > 0) is_up = is_outwards(way, sign_bit == 1)
+    end if
+    if (is_up) then
       low = low + 1
       high = high + ishft(low, -55)                  ! may reach the next exponent
       low = iand(low, two_55 - 1)
     end if
     c(1) = ior(low, ishft(high, 55))
     c(2) = ior(ishft(high, -9) + ishft(int(exponent - 1, int64), 48), ishft(sign_bit, 63))
-    if (rest /= 0) then
-      large = 1                                      ! raises inexact
-      large = large + 2.0_real64**(-60)
-    end if
   end subroutine finish
 
   !> Four digits with 29 bits. The rest a - root**2 stands in the limbs of rest, the lowest one first, and may be negative for a
@@ -482,23 +576,30 @@ contains
     integer(int64), intent(inout) :: bits
     type(wide_number) :: x, packed
     integer(int64) :: exponent, rest
-    real(real64), volatile :: large
+    integer :: way, side
+    logical :: is_up
     exponent = iand(ishft(a(2), -48), 32767_int64) - 15360
     if (kind == 16 .and. to == 8 .and. exponent > 0 .and. exponent < 2046) then
       rest = iand(a(1), two_57*8 - 1)
       bits = ior(ishft(exponent, 52), ior(ishft(iand(a(2), two_48 - 1), 4), ishft(a(1), -60)))
-      if (rest > two_57*4 .or. (rest == two_57*4 .and. iand(bits, 1_int64) == 1)) bits = bits + 1
-      bits = ior(bits, iand(a(2), top_bit))
+      is_up = rest > two_57*4 .or. (rest == two_57*4 .and. iand(bits, 1_int64) == 1)
       if (rest /= 0) then
-        large = 1                                    ! raises inexact
-        large = large + 2.0_real64**(-60)
+        way = direction()
+        if (way > 0) is_up = is_outwards(way, a(2) < 0)
       end if
+      if (is_up) bits = bits + 1
+      bits = ior(bits, iand(a(2), top_bit))
       return
     end if
     call unpack_wide(kind, a(1), a(2), x)
     call pack_short(to, x, bits)
     if (x%class /= c_finite) return
     call unpack_short(to, bits, packed)
+    side = side_of(packed, x)
+    if (side /= 0) then
+      way = direction()
+      if (way > 0 .and. (is_outwards(way, x%is_negative) .neqv. side > 0)) bits = bits - side        ! the sign is another bit
+    end if
     if (packed%class == c_infinite) then
       call raise(ior(overflow, inexact))
     else if (packed%high /= x%high .or. x%low /= 0) then
@@ -560,7 +661,7 @@ contains
     integer(int64), intent(inout) :: c(2)
     type(wide_number) :: x
     call unpack_wide(kind, a(1), a(2), x)
-    call pack_wide(to, x, c(1), c(2))
+    call pack_result(to, x, c)
   end subroutine change_kind
 
   ! ------ Integers. a(1) has the lower half
