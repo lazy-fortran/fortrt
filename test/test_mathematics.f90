@@ -49,6 +49,7 @@ program test_mathematics
         x = 26*r(1)
         call check('erfc', erfc_r8(x), erfc(real(x, Q)))
         call check('erfc_scaled', erfc_scaled_r8(x), erfc_scaled(real(x, Q)))
+        call check('erfc_scaled', erfc_scaled_r8(x/400), erfc_scaled(real(x/400, Q)))
         x = 340*r(1) - 170
         call check('gamma', gamma_r8(x), gamma(real(x, Q)))
     end do
