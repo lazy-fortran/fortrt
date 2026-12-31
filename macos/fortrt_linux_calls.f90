@@ -172,6 +172,18 @@ module fortrt_linux_calls
       integer(c_int), value :: process, number
       integer(c_int) :: r
     end function c_kill
+    function c_signal(number, handler) bind(c, name='signal') result(before)
+      import :: c_int, long
+      integer(c_int), value :: number
+      integer(long), value :: handler
+      integer(long) :: before
+    end function c_signal
+    function c_setitimer(which, time, before) bind(c, name='setitimer') result(r)
+      import :: c_int, long
+      integer(c_int), value :: which
+      integer(long), value :: time, before
+      integer(c_int) :: r
+    end function c_setitimer
     function c_nanosleep(time, rest) bind(c, name='nanosleep') result(r)
       import :: c_int, long
       integer(long), value :: time, rest
@@ -233,6 +245,7 @@ contains
     integer(long), value :: number, a, b, c, d, e, f
     integer(long) :: r
     integer(long), target :: name(2)
+    integer(long), pointer :: action(:)
     integer(c_int) :: file, state(36)
     file = int(a, c_int)
     select case (number)
@@ -256,6 +269,14 @@ contains
       if (r == 0) call put_state(state, b)
     case (8)
       r = c_lseek(file, b, int(c, c_int))
+    case (13)
+      call c_f_pointer(transfer(b, no_place), action, [4])
+      r = c_signal(signal_here(file), action(1))
+      if (r /= -1) then
+        call c_f_pointer(transfer(c, no_place), action, [4])
+        action(1) = r
+        r = 0
+      end if
     case (16)                                        ! only the question if it is a terminal
       r = c_isatty(file) - 1
     case (21)
@@ -264,6 +285,8 @@ contains
       r = c_yield()
     case (35)
       r = c_nanosleep(a, b)
+    case (38)
+      r = c_setitimer(file, b, c)
     case (39)
       r = c_getpid()
     case (57)

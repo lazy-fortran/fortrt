@@ -6,7 +6,7 @@ module fortrt_images
   implicit none
   private
   public :: num_images_any, image_status_any, team_number_any
-  public :: fortrt_form_team, fortrt_change_team, fortrt_end_team, fortrt_get_team
+  public :: fortrt_form_team, fortrt_change_team, fortrt_end_team, fortrt_get_team, fortrt_team_status, fortrt_number_status
   public :: event_query_any
   public :: atomic_define_i8, atomic_define_l, atomic_ref_i8, atomic_ref_l, atomic_cas_i8, atomic_cas_l
   public :: atomic_add_any, atomic_and_any, atomic_or_any, atomic_xor_any
@@ -56,6 +56,31 @@ contains
     if (level == -2 .and. current > 0) team = parents(current)
     if (level == -3) team = 0
   end function fortrt_get_team
+
+  !> Status of a[i, team=t]: 0 if t is the current team or one it comes from, otherwise 1
+  integer(int64) function fortrt_team_status(team) result(status)
+    integer(int64), intent(in), value :: team
+    integer(int64) :: at
+    at = current
+    do while (at /= team .and. at > 0)
+      at = parents(at)
+    end do
+    status = merge(0, 1, at == team)
+  end function fortrt_team_status
+
+  !> Status of a[i, team_number=n]: 0 if a team formed together with the current one has the number, or for -1, the initial team
+  integer(int64) function fortrt_number_status(number) result(status)
+    integer(int64), intent(in), value :: number
+    integer(int64) :: i
+    status = 0
+    if (number == -1) return
+    if (current > 0) then
+      do i = 1, teams
+        if (numbers(i) == number .and. parents(i) == parents(current)) return
+      end do
+    end if
+    status = 1
+  end function fortrt_number_status
 
   subroutine clear(stat)
     integer(int64), intent(out), optional :: stat
