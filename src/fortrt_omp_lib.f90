@@ -17,7 +17,8 @@ module fortrt_omp_lib
   private :: int8, int32, int64, real64, c_ptr, c_null_ptr, c_size_t, c_associated, c_int, fortrt_take_memory, &
              fortrt_give_memory, &
              nanoseconds, steady_time, teams, team_threads, device, fortrt_copy_memory, c_f_pointer, &
-             allocated_memory, placed_memory, place_box, fortrt_box, count_elements, fortrt_take_aligned, is_there, &
+             allocated_memory, placed_memory, place_box, construct_allocator, end_construct_allocator, &
+             fortrt_box, count_elements, fortrt_take_aligned, is_there, &
              c_intptr_t, c_loc, host_text, &
              read_affinity_format, end_text, call_system, affinity_format, &
              affinity_text, add_field, processor_list, decimal_text, hexadecimal_text, interop_status, property_names, &
@@ -764,6 +765,20 @@ contains
     one = new
     omp_init_allocator = transfer(c_loc(one), omp_init_allocator)
   end function omp_init_allocator
+
+  !> The allocator of a construct target with the clause uses_allocators. traits: address of their array
+  function construct_allocator(memspace, count, traits) result(allocator)
+    integer(int64), intent(in) :: memspace, count, traits
+    integer(omp_allocator_handle_kind) :: allocator
+    type(omp_alloctrait), pointer :: given(:)
+    call c_f_pointer(transfer(traits, c_null_ptr), given, [count])
+    allocator = omp_init_allocator(int(memspace, omp_memspace_handle_kind), int(count), given)
+  end function construct_allocator
+
+  subroutine end_construct_allocator(allocator)
+    integer(int64), intent(in) :: allocator
+    call omp_destroy_allocator(int(allocator, omp_allocator_handle_kind))
+  end subroutine end_construct_allocator
 
   subroutine omp_destroy_allocator(allocator)
     integer(omp_allocator_handle_kind), intent(in) :: allocator
