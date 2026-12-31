@@ -17,6 +17,15 @@ module fortrt_system
       integer(int64), intent(in) :: number, a, b, c, d, e, f
       integer(int64), intent(out) :: result
     end subroutine fortrt_system_call
+    subroutine get_byte(byte)
+      integer, intent(out) :: byte
+    end subroutine get_byte
+    subroutine put_byte(byte)
+      integer, intent(in) :: byte
+    end subroutine put_byte
+    subroutine put_error_byte(byte)
+      integer, intent(in) :: byte
+    end subroutine put_error_byte
   end interface
 
   integer, parameter :: for_reading = 0, for_writing = 1, for_both = 2
@@ -334,6 +343,18 @@ contains
     character(len=*), intent(inout), target :: text
     integer, intent(out) :: count
     integer(int64) :: got
+    integer :: byte
+    if (file == 0) then                              ! a line of the input, so nobody waits for more than was sent
+      count = 0
+      do while (count < len(text))
+        call get_byte(byte)
+        if (byte < 0) return
+        count = count + 1
+        text(count:count) = achar(byte)
+        if (byte == 10) return
+      end do
+      return
+    end if
     call read_memory_of(file, address_of(text), len(text, int64), got)
     count = int(got)
   end subroutine read_file
@@ -422,6 +443,13 @@ contains
     integer, intent(in) :: file
     character(len=*), intent(in), target :: text
     integer :: k
+    if (file == 1 .or. file == 2) then               ! output and messages of errors
+      do k = 1, len(text)
+        if (file == 1) call put_byte(ichar(text(k:k)))
+        if (file == 2) call put_error_byte(ichar(text(k:k)))
+      end do
+      return
+    end if
     if (.not. is_open(file) .or. len(text) == 0) return
     k = file - first_file + 1
     last_error = is_bad
