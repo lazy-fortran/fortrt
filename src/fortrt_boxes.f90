@@ -98,8 +98,9 @@ contains
     end do
   end subroutine bounds
 
-  !> A procedure with a second word, that is the memory of the procedure around it, as one word: 1 behind the address of a pair of
-  !> both. The same pair is found again. Threads do no harm here: at worst one of them makes a pair once more
+  !> A procedure with a second word, that is the memory of the procedure around it, as one word: the address of a pair of both with
+  !> the sign bit. A procedure can stand at an odd address, but none has this bit. The same pair is found again. Threads do no harm
+  !> here: at worst one of them makes a pair once more
   function packed_closure(code, link) result(word)
     integer(int64), value :: code, link
     integer(int64) :: word, address
@@ -121,7 +122,7 @@ contains
       call fortrt_copy_memory(address, transfer(c_loc(pair), address), 16_int64)
       closures(place) = address
     end if
-    word = address + 1
+    word = ibset(address, 63)
   end function packed_closure
 
   subroutine copy_bytes(to, from, bytes)             ! addresses
