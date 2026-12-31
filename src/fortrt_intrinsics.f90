@@ -13,20 +13,15 @@ contains
   !> Zeros in front of the first 1 of 64 bits
   pure function leadz_i8(i) result(count)
     integer(int64), intent(in) :: i
-    integer :: count, step
-    integer(int64) :: rest
-    count = 64
-    if (i == 0) return
-    count = 0
-    rest = i
-    step = 32
-    do while (step > 0)
-      if (ishft(rest, step - 64) == 0) then
-        count = count + step
-        rest = ishft(rest, step)
-      end if
-      step = step/2
-    end do
+    integer :: count
+    integer(int64) :: ones
+    ones = ior(i, ishft(i, -1))                      ! from the first bit on
+    ones = ior(ones, ishft(ones, -2))
+    ones = ior(ones, ishft(ones, -4))
+    ones = ior(ones, ishft(ones, -8))
+    ones = ior(ones, ishft(ones, -16))
+    ones = ior(ones, ishft(ones, -32))
+    count = 64 - popcnt_i8(ones)
   end function leadz_i8
 
   !> i**n. A result with more bits loses the first ones, as with repeated multiplication
@@ -67,20 +62,21 @@ contains
   pure function trailz_i8(i) result(count)
     integer(int64), intent(in) :: i
     integer :: count
-    count = 64
-    if (i /= 0) count = 63 - leadz_i8(iand(i, -i))
+    count = popcnt_i8(iand(not(i), i - 1))           ! the zeros at the end as ones
   end function trailz_i8
 
   pure function popcnt_i8(i) result(count)
     integer(int64), intent(in) :: i
     integer :: count
-    integer(int64) :: rest
-    count = 0
-    rest = i
-    do while (rest /= 0)
-      rest = iand(rest, rest - 1)
-      count = count + 1
-    end do
+    integer(int64), parameter :: pairs = 6148914691236517205_int64, fours = 3689348814741910323_int64, &
+                                 eights = 1085102592571150095_int64            ! every second bit, two, four of them
+    integer(int64) :: sums
+    sums = i - iand(ishft(i, -1), pairs)             ! of two bits, of four and so on
+    sums = iand(sums, fours) + iand(ishft(sums, -2), fours)
+    sums = iand(sums + ishft(sums, -4), eights)
+    sums = sums + ishft(sums, -8)
+    sums = sums + ishft(sums, -16)
+    count = int(iand(sums + ishft(sums, -32), 127_int64))
   end function popcnt_i8
 
   pure function poppar_i8(i) result(odd)
