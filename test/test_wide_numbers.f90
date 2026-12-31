@@ -248,7 +248,7 @@ contains
   subroutine check_middle(x)
     type(wide_number), intent(in) :: x
     type(wide_number) :: middle, z
-    character(len=1) :: text(digit_limit + 10)
+    character(len=1) :: text(digit_limit + 100)       ! the smallest numbers get more digits by it
     integer :: count, point, behind, k
     character(len=8) :: power
     middle = x
