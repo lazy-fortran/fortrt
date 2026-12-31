@@ -1,11 +1,11 @@
 !> Units: the connection of a number with a file, and the record that is read or
-!> written at present. Units 5, 6 and 0 use single bytes of the compiler's system
-!> operations, so a program with only these needs no files.
+!> written at present. Units 6 and 0 write each record at once.
 module fortrt_units
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_system, only: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, &
                            last_error, read_memory_of, for_reading, for_writing, for_both, make_new, make_missing
   use fortrt_boxes, only: address_of, fortrt_copy_memory
+  use fortrt_stop, only: fail
   implicit none
   private
   public :: unit_record, unit, find_unit, new_unit, connect, disconnect, finish_all, flush_all, flush_unit
@@ -14,18 +14,6 @@ module fortrt_units
             back_one_line, &
             back_one_block, end_here, clear_unit
   public :: f_input, f_output, f_error, f_internal, a_sequential, a_direct, a_stream
-
-  interface
-    subroutine get_byte(byte)
-      integer, intent(out) :: byte
-    end subroutine get_byte
-    subroutine put_byte(byte)
-      integer, intent(in) :: byte
-    end subroutine put_byte
-    subroutine put_error_byte(byte)
-      integer, intent(in) :: byte
-    end subroutine put_error_byte
-  end interface
 
   integer, parameter :: f_input = -1, f_output = -2, f_error = -3, f_internal = -4       !! instead of the number of a file
   integer, parameter :: a_sequential = 1, a_direct = 2, a_stream = 3
@@ -254,19 +242,20 @@ contains
     integer, intent(in) :: u
     integer, intent(out) :: byte
     integer :: count
-    if (unit(u)%file == f_input) then
-      call get_byte(byte)
-      return
-    end if
     byte = -1
-    if (unit(u)%file < 0) return
+    if (unit(u)%file < 0 .and. unit(u)%file /= f_input) return
     if (unit(u)%at == unit(u)%used) then
       call flush_unit(u)
       unit(u)%start = unit(u)%start + unit(u)%used
       unit(u)%used = 0
       unit(u)%at = 0
-      call set_place(unit(u)%file, unit(u)%start)
-      call read_file(unit(u)%file, unit(u)%buffer, count)
+      if (unit(u)%file == f_input) then
+        if (.not. allocated(unit(u)%buffer)) allocate (character(len=room) :: unit(u)%buffer)
+        call read_file(0, unit(u)%buffer, count)
+      else
+        call set_place(unit(u)%file, unit(u)%start)
+        call read_file(unit(u)%file, unit(u)%buffer, count)
+      end if
       unit(u)%used = count
       if (count == 0) return
     end if
@@ -277,16 +266,9 @@ contains
   subroutine write_text(u, text)
     integer, intent(in) :: u
     character(len=*), intent(in) :: text
-    integer :: i, done, count
-    if (unit(u)%file == f_output) then
-      do i = 1, len(text)
-        call put_byte(ichar(text(i:i)))
-      end do
-      return
-    else if (unit(u)%file < 0) then
-      do i = 1, len(text)
-        call put_error_byte(ichar(text(i:i)))
-      end do
+    integer :: done, count
+    if (unit(u)%file < 0) then                       ! at once, so it keeps its place among the texts that C writes
+      call write_file(-1 - unit(u)%file, text)       ! 1 or 2
       return
     end if
     done = 0
@@ -342,10 +324,11 @@ contains
   subroutine need(u, count)                          ! room for a line of this length
     integer, intent(in) :: u, count
     character(len=:), allocatable :: larger
+    if (count < 0 .or. count == huge(count)) call fail('Fortran runtime error: a record of more than 2147483646 characters')
     if (.not. allocated(unit(u)%line)) then
       allocate (character(len=max(count, 200)) :: unit(u)%line)
     else if (count > len(unit(u)%line)) then
-      allocate (character(len=2*count) :: larger)
+      allocate (character(len=min(2_int64*count, huge(count) - 1_int64)) :: larger)
       larger(1:unit(u)%length) = unit(u)%line(1:unit(u)%length)
       call move_alloc(larger, unit(u)%line)
     end if
@@ -362,7 +345,7 @@ contains
   subroutine read_line(u, has_ended)
     integer, intent(in) :: u
     logical, intent(out) :: has_ended
-    integer :: byte
+    integer :: byte, first, count
     logical :: has_some
     call start_line(u)
     has_ended = .false.
@@ -370,6 +353,20 @@ contains
     unit(u)%line_start = place_of(u)
     unit(u)%has_line_end = .true.
     do
+      first = unit(u)%at + 1
+      count = 0
+      do while (first + count <= unit(u)%used)       ! what the buffer has of the line
+        if (unit(u)%buffer(first + count:first + count) == achar(10)) exit
+        if (unit(u)%buffer(first + count:first + count) == achar(13)) exit
+        count = count + 1
+      end do
+      if (count > 0) then
+        has_some = .true.
+        call need(u, unit(u)%length + count)
+        unit(u)%line(unit(u)%length + 1:unit(u)%length + count) = unit(u)%buffer(first:first + count - 1)
+        unit(u)%length = unit(u)%length + count
+        unit(u)%at = unit(u)%at + count
+      end if
       call next_byte(u, byte)
       if (byte == 10) exit
       if (byte == 13 .and. unit(u)%file /= f_input) then       ! alone it ends a line as well
@@ -444,8 +441,12 @@ contains
     if (is_ended .and. unit(u)%carriage == 'F') then
       call write_controlled(u, unit(u)%length, .true.)
     else
+      if (is_ended .and. unit(u)%carriage == 'L') then
+        call need(u, unit(u)%length + 1)
+        unit(u)%length = unit(u)%length + 1
+        unit(u)%line(unit(u)%length:unit(u)%length) = achar(10)
+      end if
       call write_text(u, unit(u)%line(1:unit(u)%length))
-      if (is_ended .and. unit(u)%carriage == 'L') call write_text(u, achar(10))
     end if
     unit(u)%length = 0
     unit(u)%position = 0
