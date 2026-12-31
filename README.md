@@ -124,4 +124,6 @@ Each part first works and is then made fast.
    - one adapter for each system, beside the present ones for files and clocks: memory that the GPU sees, submission, waiting. That for Linux uses the driver of the system.
      The one for FortOS follows the description of its GPU service, sends messages and needs no source of FortOS.
 
+   Copying comes first on NVIDIA cards, since it needs no kernel: a queue, a copy, a number at the end.
+
    Done when a program that adds two arrays runs on Linux, and the same operations pass with an adapter that only records what it gets.
