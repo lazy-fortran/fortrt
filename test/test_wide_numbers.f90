@@ -2,7 +2,9 @@
 program test_wide_numbers
   use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use fortrt_wide_numbers
-  use fortrt_wide, only: operate_long, compare_long, shift_long, long_to_real, long_from_real, long_to_wide, long_from_wide
+  use fortrt_wide, only: operate, compare, root, from_real, to_real, from_integer, to_integer, operate_long, &
+                         compare_long, shift_long, long_to_real, long_from_real, &
+                         long_to_wide, long_from_wide
   implicit none
   integer, parameter :: r10 = selected_real_kind(18), r16 = 16, i16 = 16, draws = 40000
   integer :: i, wrong = 0
@@ -16,6 +18,21 @@ program test_wide_numbers
     if (mod(i, 50) == 0) b = 0
     if (mod(i, 77) == 0) a = 0
     call check_arithmetic(a, b)
+    call check_bits(a, b, 16, a + b, 'operate: a + b')
+    call check_bits(a, b, 17, a - b, 'operate: a - b')
+    call check_bits(a, b, 18, a*b, 'operate: a*b')
+    call check_bits(a, b, 19, a/b, 'operate: a/b')
+    call check_bits(a, -nearest(a, 1.0), 16, a - nearest(a, 1.0), 'operate: neighbours')
+    call check_bits(nearest(a, -1.0), a, 19, nearest(a, -1.0)/a, 'operate: quotient below 1')
+    call check_conversions(a)
+    call check_root(abs(a))
+    call check_root(anint(1.0e15_r16*fraction(a))**2)          ! exact, and its neighbours
+    call check_root(nearest(anint(1.0e15_r16*fraction(a))**2 + 1, -1.0))
+    call check_root(nearest(anint(1.0e15_r16*fraction(a))**2, 1.0))
+    call check_order(a, b)
+    call check_order(-a, -b)
+    call check_order(a, nearest(a, 1.0))
+    call check_order(a, a)
     if (precision(1.0_r10) == 18) call check_short_arithmetic(real(a, r10), real(b, r10))
     if (mod(i, 20) == 0 .and. abs(a) <= huge(a)) call check_text(abs(a))
     call draw_integer(m)
@@ -79,6 +96,58 @@ contains
     logical :: answer
     answer = x == y .or. (x /= x .and. y /= y)
   end function same
+
+  subroutine check_bits(a, b, operation, expected, name)
+    real(r16), intent(in) :: a, b, expected
+    integer, intent(in) :: operation
+    character(*), intent(in) :: name
+    integer(int64) :: c(2)
+    call operate(operation, 16, c, transfer(b, c), transfer(a, c))
+    if (expected /= expected) call report(same(transfer(c, a), expected), name)
+    if (expected == expected) call report(all(c == transfer(expected, c)), name)      ! also the sign of 0
+  end subroutine check_bits
+
+  subroutine check_root(a)
+    real(r16), intent(in) :: a
+    integer(int64) :: c(2)
+    call root(16, c, transfer(a, c))
+    call report(all(c == transfer(sqrt(a), c)) .or. a /= a, 'root')
+  end subroutine check_root
+
+  subroutine check_conversions(a)
+    real(r16), intent(in) :: a
+    integer(int64) :: c(2), bits, n
+    real(real64) :: x
+    real(r16) :: middle
+    integer :: i
+    x = real(fraction(a), real64)
+    call from_real(16, c, x)
+    call report(all(c == transfer(real(x, r16), c)), 'real(real64, 16)')
+    do i = -1, 2                                     ! the middle of two numbers and its neighbours
+      middle = real(x, r16)
+      if (i < 2) middle = middle + spacing(x)*0.5_r16
+      if (abs(i) == 1) middle = nearest(middle, real(i))
+      call to_real(16, 8, bits, transfer(middle, c))
+      call report(bits == transfer(real(middle, real64), bits), 'real(real(16), 8)')
+    end do
+    n = int(scale(fraction(a), mod(abs(exponent(a)), 63)), int64)
+    call from_integer(16, c, n)
+    call report(all(c == transfer(real(n, r16), c)), 'real(int64, 16)')
+    if (abs(a) < 9.0e18_r16) call report(to_integer(16, transfer(a, c)) == int(a, int64), 'int(real(16))')
+  end subroutine check_conversions
+
+  subroutine check_order(a, b)
+    real(r16), intent(in) :: a, b
+    integer(int64) :: x(2), y(2)
+    logical :: is_true(6)
+    integer :: k
+    x = transfer(a, x)
+    y = transfer(b, y)
+    is_true = [a == b, a /= b, a < b, a <= b, a > b, a >= b]
+    do k = 1, 6
+      call report(compare(26 + k, 16, y, x) == merge(1, 0, is_true(k)), 'compare')
+    end do
+  end subroutine check_order
 
   subroutine check_arithmetic(a, b)
     real(r16), intent(in) :: a, b
