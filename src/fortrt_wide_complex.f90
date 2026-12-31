@@ -38,6 +38,17 @@ contains
     r = (1 - x)*(1 + x) - y*y
   end function one_less_squares
 
+  pure elemental function power_c16_c16(z, p) result(w)
+    complex(r16), intent(in) :: z, p
+    complex(r16) :: w
+    if (abs(real(z)) <= 0 .and. abs(aimag(z)) <= 0) then
+      w = (0.0_r16, 0.0_r16)
+      if (abs(real(p)) <= 0 .and. abs(aimag(p)) <= 0) w = (1.0_r16, 0.0_r16)
+    else
+      w = exp_c16(p*log_c16(z))
+    end if
+  end function power_c16_c16
+
   ! ------ From here on tools/make_wide.f90 writes the functions
 
   pure elemental function whole(x, y) result(z)
@@ -241,12 +252,19 @@ contains
     end if
   end function quotient_c16
 
-  pure elemental function plain_quotient(a, b) result(w)
+  pure elemental function plain_quotient(a, b) result(w)         ! as gfortran: through the ratio of the parts of b
     complex(r16), intent(in) :: a, b
     complex(r16) :: w
-    real(r16) :: square
-    square = real(b)*real(b) + aimag(b)*aimag(b)
-    w = whole((real(a)*real(b) + aimag(a)*aimag(b))/square, (aimag(a)*real(b) - real(a)*aimag(b))/square)
+    real(r16) :: ratio, divisor
+    if (abs(real(b)) < abs(aimag(b))) then
+      ratio = real(b)/aimag(b)
+      divisor = real(b)*ratio + aimag(b)
+      w = whole((real(a)*ratio + aimag(a))/divisor, (aimag(a)*ratio - real(a))/divisor)
+    else
+      ratio = aimag(b)/real(b)
+      divisor = aimag(b)*ratio + real(b)
+      w = whole((aimag(a)*ratio + real(a))/divisor, (aimag(a) - real(a)*ratio)/divisor)
+    end if
   end function plain_quotient
 
   pure elemental function power_c16_i8(z, n) result(w)
@@ -256,24 +274,13 @@ contains
     integer(int64) :: rest
     w = (1.0_r16, 0.0_r16)
     square = z
+    if (n < 0) square = quotient_c16((1.0_r16, 0.0_r16), z)
     rest = abs(n)
     do while (rest > 0)
       if (btest(rest, 0)) w = w*square
       rest = shiftr(rest, 1)
       if (rest > 0) square = square*square
     end do
-    if (n < 0) w = quotient_c16((1.0_r16, 0.0_r16), w)
   end function power_c16_i8
-
-  pure elemental function power_c16_c16(z, p) result(w)
-    complex(r16), intent(in) :: z, p
-    complex(r16) :: w
-    if (abs(real(z)) <= 0 .and. abs(aimag(z)) <= 0) then
-      w = (0.0_r16, 0.0_r16)
-      if (abs(real(p)) <= 0 .and. abs(aimag(p)) <= 0) w = (1.0_r16, 0.0_r16)
-    else
-      w = exp_c16(p*log_c16(z))
-    end if
-  end function power_c16_c16
 
 end module fortrt_wide_complex

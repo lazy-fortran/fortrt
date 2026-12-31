@@ -4,8 +4,8 @@ module fortrt_namelist
   use, intrinsic :: iso_fortran_env, only: int64
   use fortrt_boxes, only: fortrt_box, lower_bound => lower, extent, stride
   use fortrt_number, only: write_number
-  use fortrt_transfer, only: state, now, o_write, b_character, b_wide_text, b_unsigned, is_kind_10, b_kind_10, put, end_line, &
-               next_line, next_letter, step, skip_to_value, &
+  use fortrt_transfer, only: state, now, o_write, b_complex, b_character, b_wide_text, b_unsigned, is_kind_10, b_kind_10, put, &
+                             end_line, next_line, next_letter, step, skip_to_value, &
                              is_comma, letter_behind, integer_at, write_list_item, read_list_item, set_error, large_text, &
                                  join_next_line
   implicit none
@@ -248,9 +248,9 @@ contains
       if (repeats > 1) then
         call write_number(repeats, digits, n)
         call put(' '//digits(1:n)//'*')
-        in_line = in_line + 1
       end if
       in_line = in_line + 1
+      if (parts(p)%base == b_complex) in_line = in_line + 1
       state(now)%is_repeated = repeats > 1
       call write_list_item(parts(p)%base, parts(p)%bytes, before)
       if (parts(p)%base /= b_character .and. parts(p)%base /= b_wide_text .or. state(now)%delimiter /= ' ' .or. in_line > 5) &

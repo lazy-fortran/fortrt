@@ -4,7 +4,8 @@ module fortrt_model
   use, intrinsic :: iso_c_binding, only: c_ptr
   implicit none
   private
-  public :: exponent_r8, fraction_r8, scale_r8, set_exponent_r8, spacing_r4, spacing_r8, rrspacing_r4, rrspacing_r8, nearest_r4, &
+  public :: exponent_r8, fraction_r8, scale_r8, set_exponent_r8, spacing_r4, spacing_r2, rrspacing_r2, nearest_r2
+  public :: spacing_r8, rrspacing_r4, rrspacing_r8, nearest_r4, &
             nearest_r8, mvbits_i8, isnan_r8, maskl_i8, maskr_i8, dshiftl_i8, dshiftr_i8, selected_real_kind_any, &
                 selected_real_kind_without_10, selected_int_kind_any, &
             selected_logical_kind_any, selected_char_kind_t, is_iostat_end_any, is_iostat_eor_any, c_associated_any
@@ -127,6 +128,37 @@ contains
       y = transfer(bits + merge(1, -1, x > 0 .eqv. sign(1.0_real64, s) > 0), x)
     end if
   end function nearest_r4
+
+  ! Of a number with 2 bytes, which stands here with 4
+
+  pure elemental function spacing_r2(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = x - x
+    if (.not. abs(x) <= 65504) return
+    y = max(spacing_r4(x)*8192, 2.0**(-14))
+  end function spacing_r2
+
+  pure elemental function rrspacing_r2(x) result(y)
+    real(real32), intent(in) :: x
+    real(real32) :: y
+    y = rrspacing_r4(x)/8192
+  end function rrspacing_r2
+
+  pure elemental function nearest_r2(x, s) result(y)
+    real(real32), intent(in) :: x
+    real(real64), intent(in) :: s
+    real(real32) :: y
+    real(real32) :: step
+    y = x
+    if (.not. abs(x) <= 65504) return
+    step = max(spacing_r4(x)*8192, 2.0**(-24))
+    if (abs(x) < 2.0**(-14)) step = 2.0**(-24)
+    if (abs(fraction(x)) <= 0.5 .and. abs(x) > 2.0**(-14) .and. (x > 0 .neqv. sign(1.0_real64, s) > 0)) step = step/2
+    y = x + sign(step, real(sign(1.0_real64, s), real32))
+    if (abs(y) >= 65520) y = sign(transfer(2139095040_int32, y), y)
+    if (abs(y) <= 0) y = sign(y, x)
+  end function nearest_r2
 
   pure elemental function isnan_r8(x) result(answer)
     real(real64), intent(in) :: x
