@@ -28,7 +28,7 @@ module fortrt_temporaries
   integer, parameter :: piece_limit = 28
   integer(int64), parameter :: first_size = 16384    ! malloc of macOS needs much longer from 32768 on
   type :: thread_record
-    integer(int64) :: is_ended = 0                   ! not 0: the system frees start(1) at the end of the thread, so it can be kept
+    integer(int64) :: is_ended = 0                   ! not 0: start(1) can be kept until the thread ends
     integer(int64) :: start(piece_limit) = 0, size_of(piece_limit) = 0
     integer(int64) :: top = 0                        ! the first free byte
     integer(int64) :: pieces = 0
