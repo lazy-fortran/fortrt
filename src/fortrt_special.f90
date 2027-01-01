@@ -14,7 +14,8 @@ module fortrt_special
   use fortrt_piece_tables, only: gamma_table, log_gamma_table, j0_table, j1_table, y0_table, y1_table
   implicit none
   private
-  public :: outer_erfc, gamma_r8, log_gamma_r8, bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, bessel_jn_i8, bessel_yn_i8
+  public :: outer_erfc, gamma_r8, log_gamma_r8, bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, &
+            bessel_jn_i8, bessel_yn_i8, bessel_jn_ns, bessel_yn_ns
 
   integer, parameter :: dp = real64
   integer, parameter :: entry_size = 13
@@ -29,7 +30,7 @@ module fortrt_special
   real(dp), parameter :: two_by_pi = 0.6366197723675814_dp, two_by_pi_low = -3.935735335036497e-17_dp
   real(dp), parameter :: per_root_pi = 0.5641895835477563_dp, per_root_pi_low = 7.66772980658294e-18_dp        ! 1/sqrt(pi)
   real(dp), parameter :: euler = 0.5772156649015329_dp
-  integer(int64), parameter :: most_steps = 1000000, shortened = 1000
+  integer(int64), parameter :: most_steps = 1000000, shortened = 1000, most_orders = 16
   real(dp), parameter :: last_piece = 40, largest_angle = 1.0e12_dp, half_e = 1.3591409142295225_dp, clearly = 0.015625_dp, &
                          near_zero = 2.44140625e-4_dp
 
@@ -322,8 +323,8 @@ contains
     integer(int64), intent(in) :: n
     real(dp), intent(in) :: x
     real(dp) :: y
-    real(dp) :: a, j0(2), j1(2)
-    logical :: is_sure
+    real(dp) :: a, j0(2), j1(2), one(1)
+    logical :: is_sure(1)
     a = abs(x)
     if (n == 0) then
       y = bessel_j0_r8(x)
@@ -339,20 +340,21 @@ contains
       is_sure = .false.
       if (n < shortened) then                        ! the error grows with n, beyond this too much for most numbers
         call first_orders(a, .false., j0, j1)
-        call go_up(n, a, j0, j1, clearly*(1 + 0.0625_dp*n), y, is_sure)
+        call go_up(n, a, j0, j1, clearly*(1 + 0.0625_dp*n), one, is_sure)
       end if
-      if (.not. is_sure) then
+      if (.not. is_sure(1)) then
         call better_orders(a, .false., j0, j1)
-        call go_up(n, a, j0, j1, near_zero, y, is_sure)
+        call go_up(n, a, j0, j1, near_zero, one, is_sure)
       end if
     else if (n <= 20 .and. 2*a*a < real(n + 1, dp)) then
-      call sum_powers(n, a, y)
-      is_sure = y > 1.0e-290_dp
+      call sum_powers(n, a, one(1))
+      is_sure = one(1) > 1.0e-290_dp
     else
       call first_orders(a, .false., j0, j1)
-      call go_down(n, a, j0, j1, y, is_sure)
+      call go_down(n, a, j0, j1, one, is_sure)
     end if
-    if (.not. is_sure) then
+    y = one(1)
+    if (.not. is_sure(1)) then
       if (n*log(a*half_e/n) < -746) then             ! below the smallest number
         y = tiny(y)*tiny(y)
       else
@@ -366,8 +368,8 @@ contains
     integer(int64), intent(in) :: n
     real(dp), intent(in) :: x
     real(dp) :: y
-    real(dp) :: y0(2), y1(2)
-    logical :: is_sure
+    real(dp) :: y0(2), y1(2), one(1)
+    logical :: is_sure(1)
     if (n == 0) then
       y = bessel_y0_r8(x)
       return
@@ -379,12 +381,13 @@ contains
       return
     end if
     call first_orders(x, .true., y0, y1)
-    call go_up(n, x, y0, y1, clearly*(1 + 0.0625_dp*n), y, is_sure)
-    if (.not. is_sure .and. abs(y) < 1) then
+    call go_up(n, x, y0, y1, clearly*(1 + 0.0625_dp*n), one, is_sure)
+    if (.not. is_sure(1) .and. abs(one(1)) < 1) then
       call better_orders(x, .true., y0, y1)
-      call go_up(n, x, y0, y1, near_zero, y, is_sure)
+      call go_up(n, x, y0, y1, near_zero, one, is_sure)
     end if
-    if (.not. is_sure) then
+    y = one(1)
+    if (.not. is_sure(1)) then
       if (n*log(x*half_e/n) < -730) then             ! beyond the largest number
         y = -huge(y)*(1/x)*n
         y = y*huge(y)
@@ -393,6 +396,75 @@ contains
       end if
     end if
   end function bessel_yn_i8
+
+  pure subroutine bessel_jn_ns(count, first, x, y)             ! J_n(x) for n = first, first + 1, ...
+    integer(int64), intent(in) :: count, first
+    real(dp), intent(in) :: x
+    real(dp), intent(out) :: y(*)
+    call take_orders(count, first, x, .false., y)
+  end subroutine bessel_jn_ns
+
+  pure subroutine bessel_yn_ns(count, first, x, y)
+    integer(int64), intent(in) :: count, first
+    real(dp), intent(in) :: x
+    real(dp), intent(out) :: y(*)
+    call take_orders(count, first, x, .true., y)
+  end subroutine bessel_yn_ns
+
+  pure subroutine take_orders(count, first, x, is_second, y)
+    integer(int64), intent(in) :: count, first
+    real(dp), intent(in) :: x
+    logical, intent(in) :: is_second
+    real(dp), intent(out) :: y(count)
+    integer(int64) :: i, m
+    i = 1
+    do while (i <= count)
+      m = min(count - i + 1, most_orders)
+      call some_orders(first + i - 1, m, x, is_second, y(i:i + m - 1))
+      i = i + m
+    end do
+  end subroutine take_orders
+
+  pure subroutine some_orders(first, count, x, is_second, y)       ! with one way up and one way down for all of them
+    integer(int64), intent(in) :: first, count
+    real(dp), intent(in) :: x
+    logical, intent(in) :: is_second
+    real(dp), intent(out) :: y(count)
+    real(dp) :: a, f0(2), f1(2), part
+    logical :: is_sure(count)
+    integer(int64) :: i, low, high, last
+    is_sure = .false.
+    a = abs(x)
+    if (is_second) a = x
+    last = first + count - 1
+    low = max(1_int64, 3 - first)                    ! of order 2
+    if (low < count .and. first > -most_steps .and. last <= most_steps .and. a > 1.0e-100_dp .and. a < largest_angle &
+        .and. (is_second .or. last > 20 .or. 2*a*a >= real(last + 1, dp))) then
+      high = count                                   ! the last one on the way up
+      if (.not. is_second .and. a < last) high = int(a, int64) - first + 1
+      part = clearly*(1 + 0.0625_dp*min(last, first + high - 1))
+      if (is_second .or. high < low .or. last < shortened) then
+        call first_orders(a, is_second, f0, f1)
+      else
+        call better_orders(a, is_second, f0, f1)
+        part = near_zero
+      end if
+      if (high >= low) call go_up(first + low - 1, a, f0, f1, part, y(low:high), is_sure(low:high))
+      low = max(low, high + 1)
+      if (low <= count) call go_down(first + low - 1, a, f0, f1, y(low:count), is_sure(low:count))
+    end if
+    do i = 1, count
+      if (.not. is_sure(i)) then
+        if (is_second) then
+          y(i) = bessel_yn_i8(first + i - 1, x)
+        else
+          y(i) = bessel_jn_i8(first + i - 1, x)
+        end if
+      else if (x < 0 .and. iand(first + i - 1, 1_int64) == 1) then
+        y(i) = -y(i)
+      end if
+    end do
+  end subroutine some_orders
 
   pure subroutine first_orders(x, is_second, f0, f1)               ! of J or Y
     real(dp), intent(in) :: x
@@ -467,8 +539,8 @@ contains
   pure subroutine go_up(n, x, f0, f1, part, y, is_sure)
     integer(int64), intent(in) :: n
     real(dp), intent(in) :: x, f0(2), f1(2), part
-    real(dp), intent(out) :: y
-    logical, intent(out) :: is_sure
+    real(dp), intent(out) :: y(:)                     ! of the orders n, n + 1, ...
+    logical, intent(out) :: is_sure(:)
     real(dp) :: u, u_low, a, a_low, b, b_low, c, c_low
     integer(int64) :: k
     call divide(2.0_dp, 0.0_dp, x, 0.0_dp, u, u_low)
@@ -483,8 +555,16 @@ contains
       b = c
       b_low = c_low
     end do
-    y = b + b_low
-    is_sure = abs(y) > part*abs(a) .and. abs(y) < 1.0e290_dp
+    do k = 1, size(y, kind=int64)
+      y(k) = b + b_low
+      is_sure(k) = abs(y(k)) > part*abs(a) .and. abs(y(k)) < 1.0e290_dp
+      if (k == size(y)) exit
+      call next_order(real(n + k - 1, dp), u, u_low, b, b_low, a, a_low, c, c_low)
+      a = b
+      a_low = b_low
+      b = c
+      b_low = c_low
+    end do
   end subroutine go_up
 
   pure subroutine next_order(k, u, u_low, b, b_low, a, a_low, c, c_low)               ! c = k u b - a. The low parts grow slowly
@@ -504,14 +584,15 @@ contains
   pure subroutine go_down(n, x, j0, j1, y, is_sure)
     integer(int64), intent(in) :: n
     real(dp), intent(in) :: x, j0(2), j1(2)
-    real(dp), intent(out) :: y
-    logical, intent(out) :: is_sure
-    real(dp) :: u, u_low, a, a_low, b, b_low, c, c_low, f, f_low
-    integer(int64) :: k
+    real(dp), intent(out) :: y(:)                     ! of the orders n, n + 1, ...
+    logical, intent(out) :: is_sure(:)
+    real(dp) :: u, u_low, a, a_low, b, b_low, c, c_low, f(size(y)), f_low(size(y))
+    integer(int64) :: k, i, last
     call divide(2.0_dp, 0.0_dp, x, 0.0_dp, u, u_low)
     a = 0
     b = 1
-    k = n
+    last = n + size(y) - 1
+    k = last
     do while (b < 3.0e19_dp)                         ! 2**65
       c = (k*u)*b - a
       a = b
@@ -525,9 +606,9 @@ contains
     f = 0
     f_low = 0
     do k = k, 1, -1                                  ! b has the order k
-      if (k == n) then
-        f = b
-        f_low = b_low
+      if (k >= n .and. k <= last) then
+        f(k - n + 1) = b
+        f_low(k - n + 1) = b_low
       end if
       call next_order(real(k, dp), u, u_low, b, b_low, a, a_low, c, c_low)
       a = b
@@ -545,16 +626,19 @@ contains
     end do
     call order(a, a_low)
     call order(b, b_low)
-    call order(f, f_low)
     if (abs(j0(1)) > abs(j1(1))) then
       call divide(j0(1), j0(2), b, b_low, c, c_low)
     else
       call divide(j1(1), j1(2), a, a_low, c, c_low)
     end if
-    is_sure = abs(f) > 1.0e-250_dp
-    call multiply(f, f_low, c, c_low, a, a_low)
-    y = a + a_low
-    is_sure = is_sure .and. abs(y) > 1.0e-290_dp
+    c = c*2.0_dp**200                                ! so that the low parts of the smallest products have all digits
+    c_low = c_low*2.0_dp**200
+    do i = 1, size(y, kind=int64)
+      call order(f(i), f_low(i))
+      call multiply(f(i), f_low(i), c, c_low, a, a_low)
+      y(i) = (a + a_low)*2.0_dp**(-200)
+      is_sure(i) = abs(f(i)) > 1.0e-250_dp .and. abs(y(i)) > tiny(y)
+    end do
   end subroutine go_down
 
   ! J_0 and J_1 or Y_0 and Y_1 with about 64 digits of base 2 behind those of the largest value, for x < last_piece:

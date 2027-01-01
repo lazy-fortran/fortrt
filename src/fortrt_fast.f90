@@ -614,7 +614,7 @@ contains
     logical :: is_rare
     square = max(abs(x), abs(y))
     square = fused(square, square, min(abs(x), abs(y))**2)
-    is_rare = .not. (abs(x) < 1.0e150_dp .and. abs(y) < 1.0e150_dp .and. square > 1.0e-280_dp)        ! max ignores a NaN
+    is_rare = .not. (abs(x) < 1.0e150_dp .and. abs(y) < 1.0e150_dp .and. (square > 1.0e-280_dp .or. abs(x) + abs(y) <= 0))
     z = sqrt(square)
     z = rare_hypot(merge(y, z, is_rare), is_rare, x)
   end function hypot_r8
