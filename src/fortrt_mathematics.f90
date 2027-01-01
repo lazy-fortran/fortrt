@@ -14,7 +14,8 @@ module fortrt_mathematics
   public :: sinpi_r8, cospi_r8, tanpi_r8, asinpi_r8, acospi_r8, atanpi_r8, atan2pi_r8
   public :: atan2_pair
   public :: log10_r8, hypot_r8, gamma_r8, log_gamma_r8, erf_r8, erfc_r8, erfc_scaled_r8
-  public :: bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, bessel_jn_i8, bessel_yn_i8
+  public :: bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, bessel_jn_i8, bessel_yn_i8, &
+            bessel_jn_ns, bessel_yn_ns
 
   type(pair), parameter :: one = pair(1.0_real64, 0.0_real64)
   type(pair), parameter :: zero = pair(0.0_real64, 0.0_real64)
@@ -1047,5 +1048,25 @@ contains
     end do
     if (n < 0 .and. btest(order, 0)) y = -y
   end function bessel_yn_i8
+
+  pure subroutine bessel_jn_ns(count, first, x, y)             ! J_n(x) for n = first, first + 1, ...
+    integer(int64), intent(in) :: count, first
+    real(real64), intent(in) :: x
+    real(real64), intent(out) :: y(*)
+    integer(int64) :: i
+    do i = 1, count
+      y(i) = bessel_jn_i8(first + i - 1, x)
+    end do
+  end subroutine bessel_jn_ns
+
+  pure subroutine bessel_yn_ns(count, first, x, y)
+    integer(int64), intent(in) :: count, first
+    real(real64), intent(in) :: x
+    real(real64), intent(out) :: y(*)
+    integer(int64) :: i
+    do i = 1, count
+      y(i) = bessel_yn_i8(first + i - 1, x)
+    end do
+  end subroutine bessel_yn_ns
 
 end module fortrt_mathematics

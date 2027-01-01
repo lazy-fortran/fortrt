@@ -3,7 +3,7 @@ program test_special
   use, intrinsic :: iso_fortran_env, only: int64, real64
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_quiet_nan
   use fortrt_special, only: gamma_r8, log_gamma_r8, bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, &
-                            bessel_jn_i8, bessel_yn_i8
+                            bessel_jn_i8, bessel_yn_i8, bessel_jn_ns, bessel_yn_ns
   implicit none
   integer, parameter :: dp = real64, qp = 16, draws = 10000
   integer, parameter :: f_gamma = 1, f_log_gamma = 2, f_j0 = 3, f_j1 = 4, f_y0 = 5, f_y1 = 6
@@ -33,6 +33,7 @@ program test_special
     call check_zeros(f)
   end do
   call check_orders()
+  call check_rows()
   call check_rare()
   if (wrong > 0) error stop 'special functions: too far from those with 113 bits'
   print *, 'special functions: ok'
@@ -95,6 +96,34 @@ contains
     if (any([bessel_jn_i8(0_int64, 0.0_dp) - 1, bessel_jn_i8(3_int64, 0.0_dp), bessel_jn_i8(3000_int64, -0.0_dp)] /= 0)) wrong = wrong + 1
     if (abs(bessel_jn_i8(3_int64, -2.0_dp) + bessel_jn_i8(3_int64, 2.0_dp)) > 0) wrong = wrong + 1
   end subroutine check_orders
+
+  subroutine check_rows()                            ! of orders with one call
+    integer, parameter :: first(8) = [-2, 0, 2, 7, 30, 295, 990, 2990], count(4) = [0, 2, 3, 21]
+    real(dp), parameter :: border(7) = [1.0e-3_dp, 0.3_dp, 3.0_dp, 30.0_dp, 300.0_dp, 3.0e3_dp, 1.0e8_dp]
+    real(dp) :: x, part, y(22), z(22)
+    integer :: i, k, m, n, r
+    do k = 1, size(first)
+      do r = 1, size(border) - 1
+        do i = 1, 100
+          call random_number(part)
+          x = border(r)*(border(r + 1)/border(r))**part
+          m = count(1 + mod(i, 4))
+          y = 7
+          z = 7
+          call bessel_jn_ns(int(m, int64), int(first(k), int64), x, y)
+          call bessel_yn_ns(int(m, int64), int(first(k), int64), x, z)
+          if (any(abs([y(m + 1), z(m + 1)] - 7) > 0)) wrong = wrong + 1
+          do n = first(k), first(k) + m - 1
+            call compare_order('J', n, x, y(n - first(k) + 1), bessel_jn(n, real(x, qp)))
+            call compare_order('Y', n, x, z(n - first(k) + 1), bessel_yn(n, real(x, qp)))
+          end do
+        end do
+      end do
+    end do
+    call bessel_jn_ns(6_int64, 2_int64, -5.0_dp, y)
+    call bessel_jn_ns(6_int64, 2_int64, 5.0_dp, z)
+    if (any(abs(y(1:6) - z(1:6)*[1, -1, 1, -1, 1, -1]) > 0)) wrong = wrong + 1
+  end subroutine check_rows
 
   subroutine compare_order(name, n, x, y, exact)
     character(len=1), intent(in) :: name

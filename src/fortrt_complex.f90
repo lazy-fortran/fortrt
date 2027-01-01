@@ -403,7 +403,7 @@ contains
     real(real64) :: largest, other
     largest = max(abs(real(b)), abs(aimag(b)))
     other = max(abs(real(a)), abs(aimag(a)))
-    if (min(largest, other) > least .and. max(largest, other) < most) then
+    if (largest > least .and. max(largest, other) < most .and. (other > least .or. other <= 0)) then
       w = plain_quotient(a, b)
     else
       w = far_quotient(a, b)
