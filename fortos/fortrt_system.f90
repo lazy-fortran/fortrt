@@ -543,14 +543,10 @@ contains
     number = ishft(first, 31) + second
   end subroutine find_file
 
-  function system_nanoseconds(clock) result(time)
+  function system_nanoseconds(clock) result(time)    !! 1: since the start. All others are the time of day
     integer, intent(in) :: clock
     integer(int64) :: time
-    if (clock == 0 .or. clock == 1) then
-      call fortrt_system_call(29_int64, 6_int64, int(clock, int64), 0_int64, 0_int64, 0_int64, 0_int64, time)
-    else
-      call fortrt_system_call(14_int64, 1_int64, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, time)
-    end if
+    call fortrt_system_call(29_int64, 6_int64, merge(1_int64, 0_int64, clock == 1), 0_int64, 0_int64, 0_int64, 0_int64, time)
   end function system_nanoseconds
 
   function system_processors() result(count)         !! a process of FortOS has one thread
