@@ -185,12 +185,28 @@ contains
     last_error = error
   end subroutine end_change
 
-  function whole(name) result(path)                  ! a program has no working folder
+  !> The system knows no working folder. A program of a person has it behind its words and a zero, for all others it is /
+  function whole(name) result(path)
     character(len=*), intent(in) :: name
     character(len=:), allocatable :: path
+    character(len=600), target :: words
+    integer :: first, last
     path = name
-    if (index(name, '/') /= 1) path = '/'//name
+    if (index(name, '/') == 1) return
+    call read_words(words, last)
+    first = index(words(:last), achar(0)) + 1
+    path = '/'//name
+    if (first > 1 .and. first < last) path = words(first:last)//path   ! not of / itself
   end function whole
+
+  subroutine read_words(words, count)
+    character(len=600), intent(out), target :: words
+    integer, intent(out) :: count
+    integer(int64) :: length
+    words = ' '
+    call fortrt_system_call(23_int64, 5_int64, address_of(words), 0_int64, 0_int64, 0_int64, 0_int64, length)
+    count = int(min(max(length, 0_int64), 600_int64))
+  end subroutine read_words
 
   subroutine find(path, state)                       ! nothing there is no error
     character(len=*), intent(in) :: path
@@ -558,16 +574,14 @@ contains
     character(len=*), intent(inout) :: text
     integer, intent(out) :: count
     character(len=600), target :: raw
-    integer(int64) :: length
     integer :: i, n
     logical :: in_word
     count = 0
     if (len(text) < 8) return
     text(1:8) = 'program'//achar(0)
     count = 8
-    raw = ' '
-    call fortrt_system_call(23_int64, 5_int64, address_of(raw), 0_int64, 0_int64, 0_int64, 0_int64, length)
-    n = int(min(max(length, 0_int64), 600_int64))
+    call read_words(raw, n)
+    if (index(raw(:n), achar(0)) > 0) n = index(raw(:n), achar(0)) - 1           ! behind it is the working folder
     in_word = .false.
     do i = 1, n
       if (raw(i:i) == ' ' .or. raw(i:i) == achar(9)) then
