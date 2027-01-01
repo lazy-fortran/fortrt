@@ -195,6 +195,9 @@ contains
     p = transfer(address + thread_place, p)
     call c_f_pointer(p, place)
     place = transfer(c_loc(t), 0_int64)
+    p = transfer(address, p)
+    call c_f_pointer(p, place)
+    place = 1                                        ! fortrt_temporaries keeps its first piece
     seen = 0
     call set_word(pool_word, 2, 3)                   ! starting can have another one now
     do
