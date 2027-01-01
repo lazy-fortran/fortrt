@@ -54,7 +54,11 @@ module fortrt_threads
     integer :: count = 1, level = 0, active = 0
     procedure(region_code), pointer, nopass :: region => null()
     type(thread_record), pointer :: starter => null()
-    integer(int32) :: arrived = 0, round = 0         !! of the barrier
+    integer(int64) :: gap_1(16) = 0                  !! nothing else may stand in 128 bytes that other threads watch or count in
+    integer(int64) :: arrived = 0                    !! at the barrier
+    integer(int64) :: gap_2(16) = 0
+    integer(int32) :: round = 0                      !! of the barrier
+    integer(int64) :: gap_3(16) = 0
     type(share_record) :: share(0:share_limit - 1)
     integer(int64) :: offers(offer_limit) = 0        !! addresses for copyprivate
     type(team_record), pointer :: next_free => null()
@@ -78,7 +82,7 @@ module fortrt_threads
     logical :: is_ordered = .false.
     ! Waiting for work
     integer(int32) :: work = 0                       !! changes when there is some
-    logical :: is_busy = .false.
+    integer(int32) :: busy = 0                       !! 1: in a team
     type(copy_record), allocatable :: copies(:)
     type(thread_record), pointer :: first => null()  !! whose copies count for this thread. A team within another one has new threads
   end type thread_record
@@ -148,6 +152,14 @@ module fortrt_threads
   integer(int64), parameter :: thread_place = 760
   integer(int64), parameter :: c_yield = 24, c_futex = 202
 
+  ! A team that sleeps needs up to 100 us to wake. So each thread looks for about that long first, which at most doubles the time if
+  ! it has to sleep after all. With more threads than processors it would take the time of those that still work
+  integer, parameter :: short_wait = 500, long_wait = 200000
+  integer :: looks = short_wait                      !! before a thread goes to sleep
+  integer :: available = 0                           !! processors, 0: not known yet
+  integer, parameter :: places = 61
+  integer(int64), target :: sleepers(0:places - 1) = 0         !! threads that may sleep at a word, by its address
+
 contains
 
   ! ------ Threads
@@ -190,7 +202,8 @@ contains
       seen = t%work
       call run_region(t)
       call keep_order()
-      t%is_busy = .false.
+      t%busy = 0
+      call wake(t%busy)
     end do
   end subroutine work
 
@@ -199,7 +212,6 @@ contains
     procedure(region_code), pointer :: region
     region => t%team%region
     call region()
-    call barrier()
   end subroutine run_region
 
   !> Calls region in a team. threads: wanted number, 0: as set. Only one thread if is_parallel is false
@@ -228,14 +240,14 @@ contains
       do
         k = k + 1
         if (k > workers) exit
-        if (.not. worker(k)%p%is_busy) exit
+        if (worker(k)%p%busy == 0) exit
       end do
       if (k > workers) call start_worker()
       if (k > workers) then
         count = i - 1
         exit
       end if
-      worker(k)%p%is_busy = .true.
+      worker(k)%p%busy = 1
       member(i)%p => worker(k)%p
     end do
     if (associated(free_team)) then
@@ -245,6 +257,7 @@ contains
       allocate (team)
     end if
     call unlock_word(pool_word)
+    if (count > 1) call choose_patience(count)
     team%count = count
     team%level = t%team%level + 1
     team%active = t%team%active
@@ -280,10 +293,8 @@ contains
     end do
     call run_region(own)
     place = transfer(c_loc(t), 0_int64)
-    do i = 2, count                                  ! they can still be on their way out of the barrier
-      do while (member(i)%p%is_busy)
-        call yield()
-      end do
+    do i = 2, count
+      call wait_while(member(i)%p%busy, 1)
     end do
     call keep_order()
     call lock_word(pool_word)
@@ -291,6 +302,21 @@ contains
     free_team => team
     call unlock_word(pool_word)
   end subroutine run_team
+
+  subroutine choose_patience(count)                  !! of threads in a team
+    integer, intent(in) :: count
+    character(len=8) :: text
+    integer :: length, status
+    if (available == 0) then
+      call get_environment_variable('OMP_WAIT_POLICY', text, length, status)
+      if (status == 0 .and. length > 0) then
+        if (index('pP', text(1:1)) > 0) available = -1
+      end if
+      if (available == 0) available = processors()
+    end if
+    looks = short_wait
+    if (count <= available) looks = long_wait
+  end subroutine choose_patience
 
   subroutine start_worker()                          !! the caller has the lock of the pool
     integer(int32) :: status
@@ -455,16 +481,27 @@ contains
   subroutine wait_while(word, value)                 !! until the word is another one
     integer(int32), intent(inout), volatile, target :: word
     integer(int32), intent(in) :: value
-    integer(int64) :: result
-    integer :: i
-    do i = 1, 500
+    integer(int64) :: result, before
+    integer :: i, k
+    do i = 1, looks
       if (word /= value) exit
     end do
-    do while (word == value)                         ! the system looks at it again before the thread sleeps
-      call fortrt_system_call(c_futex, address_of_word(word), 128_int64, int(value, int64), 0_int64, 0_int64, 0_int64, result)
-    end do
+    if (word == value) then
+      k = place_of(address_of_word(word))
+      call fortrt_add_to(address_of_long(sleepers(k)), 1_int64, before)
+      do while (word == value)                       ! the system looks at it again before the thread sleeps
+        call fortrt_system_call(c_futex, address_of_word(word), 128_int64, int(value, int64), 0_int64, 0_int64, 0_int64, result)
+      end do
+      call fortrt_add_to(address_of_long(sleepers(k)), -1_int64, before)
+    end if
     call keep_order()
   end subroutine wait_while
+
+  function place_of(address) result(k)               !! in sleepers
+    integer(int64), intent(in) :: address
+    integer :: k
+    k = int(mod(ishft(address, -3), int(places, int64)))
+  end function place_of
 
   !> Other threads see what this one stored before in front of what it stores behind this, and it sees what they stored in front of
   !> what it has read. x86-64 keeps this order by itself, ARM64 only with such an operation
@@ -476,7 +513,10 @@ contains
 
   subroutine wake(word)                              !! all that wait for it
     integer(int32), intent(in), target :: word
-    integer(int64) :: result
+    integer(int64) :: result, count
+    ! Either this finds the sleeper, or the sleeper finds the new word. This needs the order of both
+    call fortrt_add_to(address_of_long(sleepers(place_of(address_of_word(word)))), 0_int64, count)
+    if (count == 0) return
     call fortrt_system_call(c_futex, address_of_word(word), 129_int64, 2147483647_int64, 0_int64, 0_int64, 0_int64, result)
   end subroutine wake
 
@@ -493,7 +533,8 @@ contains
     integer(int32), intent(inout), volatile, target :: word
     integer(int32) :: found
     integer :: i
-    do i = 1, 100
+    do i = 1, looks
+      if (word /= 0) cycle
       call fortrt_exchange_if(address_of_word(word), 0, 1, found)
       if (found == 0) return
     end do
@@ -549,12 +590,13 @@ contains
   subroutine barrier()
     type(thread_record), pointer :: t
     type(team_record), pointer :: team
-    integer(int32) :: round, before
+    integer(int32) :: round
+    integer(int64) :: before
     call find_thread(t)
     team => t%team
     if (team%count == 1) return
     round = team%round
-    call add_one(team%arrived, before)
+    call fortrt_add_to(address_of_long(team%arrived), 1_int64, before)
     if (before == team%count - 1) then
       team%arrived = 0
       call keep_order()
