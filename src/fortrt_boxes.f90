@@ -2,7 +2,7 @@
 !> descriptor of ISO_Fortran_binding.h.
 module fortrt_boxes
   use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64, real64
-  use, intrinsic :: iso_c_binding, only: c_loc
+  use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer, c_null_ptr
   use fortrt_temporaries, only: take
   use fortrt_stop, only: fail
   implicit none
@@ -268,23 +268,34 @@ contains
     type(fortrt_box), intent(in) :: box
     integer(int64), intent(in) :: address
     logical, intent(in) :: is_out
-    integer(int64) :: index(15), here, there, i
+    integer(int64) :: index(15), here, there, count, step, i
     integer :: k
     if (count_elements(box) == 0) return
     here = box%address
     there = address
     index = 0
+    count = box%dimension(extent, 1)
+    step = box%dimension(stride, 1)
     do
-      do i = 1, box%dimension(extent, 1)
-        if (is_out) then
-          call fortrt_copy_memory(there, here, box%length)
-        else
-          call fortrt_copy_memory(here, there, box%length)
-        end if
-        there = there + box%length
-        here = here + box%dimension(stride, 1)
-      end do
-      here = here - box%dimension(extent, 1)*box%dimension(stride, 1)
+      if (step == box%length) then
+        if (is_out) call fortrt_copy_memory(there, here, count*step)
+        if (.not. is_out) call fortrt_copy_memory(here, there, count*step)
+        there = there + count*step
+        here = here + count*step
+      else if (box%length == 8 .and. mod(step, 8_int64) == 0) then
+        if (is_out) call copy_numbers(there, 1_int64, here, step/8, count)
+        if (.not. is_out) call copy_numbers(here, step/8, there, 1_int64, count)
+        there = there + count*8
+        here = here + count*step
+      else
+        do i = 1, count
+          if (is_out) call fortrt_copy_memory(there, here, box%length)
+          if (.not. is_out) call fortrt_copy_memory(here, there, box%length)
+          there = there + box%length
+          here = here + step
+        end do
+      end if
+      here = here - count*step
       k = 2
       do while (k <= box%rank)
         index(k) = index(k) + 1
@@ -297,6 +308,23 @@ contains
       if (k > box%rank) exit
     end do
   end subroutine copy_elements
+
+  subroutine copy_numbers(to, to_step, from, from_step, count)   !! of 8 bytes, with their distances in numbers
+    integer(int64), intent(in) :: to, to_step, from, from_step, count
+    integer(int64), pointer, contiguous :: a(:), b(:)
+    integer(int64) :: i
+    call c_f_pointer(transfer(to, c_null_ptr), a, [1])
+    call c_f_pointer(transfer(from, c_null_ptr), b, [1])
+    call move(a, b)
+  contains
+    subroutine move(a, b)
+      integer(int64), intent(inout) :: a(0:*)
+      integer(int64), intent(in) :: b(0:*)
+      do i = 0, count - 1
+        a(i*to_step) = b(i*from_step)
+      end do
+    end subroutine move
+  end subroutine copy_numbers
 
   !> associated(a, b)
   function is_same(a, b) result(answer)

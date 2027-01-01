@@ -6,7 +6,8 @@
 module fortrt_shapes
   use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64
   use, intrinsic :: iso_c_binding, only: c_loc
-  use fortrt_boxes, only: fortrt_box, extent, stride, gather, scatter, new_array, count_elements, address_of, copy_bytes
+  use fortrt_boxes, only: fortrt_box, extent, stride, gather, scatter, new_array, count_elements, address_of, copy_bytes, &
+                           copy_elements
   use fortrt_temporaries, only: take
   use fortrt_stop, only: fail
   implicit none
@@ -68,7 +69,7 @@ contains
     view%dimension(:, 2) = matrix%dimension(:, 1)
     sizes = view%dimension(extent, 1:2)
     call new_array(result, matrix%length, 2, sizes)
-    if (count_elements(result) > 0) call copy_bytes(result%address, gather(view), count_elements(result)*matrix%length)
+    call copy_elements(view, result%address, .true.)
   end subroutine transpose_any
 
   subroutine spread_any(result, source, dim, ncopies)
