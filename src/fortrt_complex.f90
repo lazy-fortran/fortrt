@@ -3,9 +3,10 @@
 module fortrt_complex
   use, intrinsic :: iso_fortran_env, only: int64, real32, real64
   use fortrt_elementary, only: exp_r8, log_r8, sin_r8, cos_r8, power_r8_r8, exp_parts, log_parts, sin_parts, scaled
+  use fortrt_fast, only: quick_atan => atan_r8
   use fortrt_mathematics, only: atan2_r8, atan2_pair, sinh_r8, cosh_r8, hypot_r8, asinh_r8, asin_r8, acos_r8, acosh_r8
   use fortrt_model, only: exponent_r8, scale_r8
-  use fortrt_pairs, only: pair, operator(+), operator(-), operator(*), exact_sum, exact_product, value
+  use fortrt_pairs, only: pair, operator(+), operator(-), operator(*), exact_sum, exact_product, value, pi_half
   use fortrt_wide_complex, only: power_c16_c16
   implicit none
   private
@@ -90,18 +91,20 @@ contains
     complex(real64), intent(in) :: z, p
     complex(real64) :: w
     logical :: is_done
-    call quick_power(z, p, w, is_done)
+    call quick_power(z, p, .true., w, is_done)
+    if (.not. is_done) call quick_power(z, p, .false., w, is_done)
     if (.not. is_done) w = cmplx(power_c16_c16(cmplx(z, kind=r16), cmplx(p, kind=r16)), kind=real64)
   end function power_c8_c8
 
   !> z**p = exp(u + i v) with u + i v = p log(z). is_done: both parts are rounded correctly, whatever the errors are
-  !> within their bounds
-  pure subroutine quick_power(z, p, w, is_done)
+  !> within their bounds. Without is_short the angle has all digits of a pair
+  pure subroutine quick_power(z, p, is_short, w, is_done)
     complex(real64), intent(in) :: z, p
+    logical, intent(in) :: is_short
     complex(real64), intent(out) :: w
     logical, intent(out) :: is_done
     type(pair) :: a, b, squares, length, angle, u, v
-    real(real64) :: large_part, small_part, error, high, low, size_high, size_low, s, s_low, s_error, c, c_low, c_error, &
+    real(real64) :: large_part, small_part, error, angle_error, high, low, size_high, size_low, s, s_low, s_error, c, c_low, c_error, &
                     x, y
     integer(int64) :: exponent
     logical :: is_x_done
@@ -123,12 +126,21 @@ contains
     call log_parts(squares%high, high, low, error)
     length = exact_sum(high, low + squares%low/squares%high)
     length = pair(0.5_real64*length%high, 0.5_real64*length%low)
-    angle = atan2_pair(aimag(z), real(z))
+    if (is_short .and. small_part > 0.01_real64*large_part) then
+      call find_angle(large_part, small_part, angle)
+      if (abs(aimag(z)) > abs(real(z))) angle = pi_half - angle
+      if (real(z) < 0) angle = (pi_half - angle) + pi_half
+      if (aimag(z) < 0) angle = -angle
+      angle_error = 2.0_real64**(-62)
+    else
+      angle = atan2_pair(aimag(z), real(z))
+      angle_error = 2.0_real64**(-95)
+    end if
     u = length*real(p) - angle*aimag(p)
     v = angle*real(p) + length*aimag(p)
     if (.not. (abs(u%high) < 600 .and. abs(v%high) < 1.0e6_real64)) return
     ! Of u and v: those of the logarithm, and the last digits of products and sums
-    error = (abs(real(p)) + abs(aimag(p)))*(error + (abs(length%high) + abs(angle%high))*2.0_real64**(-95))
+    error = (abs(real(p)) + abs(aimag(p)))*(error + abs(length%high)*2.0_real64**(-95) + abs(angle%high)*angle_error)
     if (error > 2.0_real64**(-56)) return
     call exp_parts(u%high, u%low, size_high, size_low, exponent)
     call sin_parts(v%high, 0_int64, s, s_low, s_error)
@@ -146,6 +158,19 @@ contains
     is_done = is_done .and. is_x_done
     w = cmplx(x, y, real64)
   end subroutine quick_power
+
+  !> atan(y/x), x/100 < y <= x, from the point turned by the angle in usual precision. The relative error is below 2**(-63)
+  pure subroutine find_angle(x, y, angle)
+    real(real64), intent(in) :: x, y
+    type(pair), intent(out) :: angle
+    type(pair) :: rest
+    real(real64) :: first, s, s_low, c, c_low, error
+    first = quick_atan(y/x)
+    call sin_parts(first, 0_int64, s, s_low, error)
+    call sin_parts(first, 128_int64, c, c_low, error)
+    rest = exact_product(y, c) - exact_product(x, s)
+    angle = exact_sum(first, (value(rest) + (y*c_low - x*s_low))/(x*c + y*s))
+  end subroutine find_angle
 
   !> size (1 + size_low) (f + f_low) 2**exponent, rounded, if an error of f within its bound does not change the result
   pure subroutine round_part(size, size_low, f, f_low, error, exponent, x, is_done)
