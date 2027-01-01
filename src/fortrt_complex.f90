@@ -104,7 +104,8 @@ contains
     complex(real64), intent(out) :: w
     logical, intent(out) :: is_done
     type(pair) :: a, b, squares, length, angle, u, v
-    real(real64) :: large_part, small_part, error, angle_error, high, low, size_high, size_low, s, s_low, s_error, c, c_low, c_error, &
+    real(real64) :: large_part, small_part, error, angle_error, high, low, size_high, size_low, s, s_low, s_error, c, c_low, &
+      c_error, &
                     x, y
     integer(int64) :: exponent
     logical :: is_x_done
@@ -140,7 +141,8 @@ contains
     v = angle*real(p) + length*aimag(p)
     if (.not. (abs(u%high) < 600 .and. abs(v%high) < 1.0e6_real64)) return
     ! Of u and v: those of the logarithm, and the last digits of products and sums
-    error = (abs(real(p)) + abs(aimag(p)))*(error + abs(length%high)*2.0_real64**(-95) + angle_error + abs(angle%high)*2.0_real64**(-95))
+    error = (abs(real(p)) + abs(aimag(p)))*(error + abs(length%high)*2.0_real64**(-95) + angle_error + &
+                                            abs(angle%high)*2.0_real64**(-95))
     if (error > 2.0_real64**(-56)) return
     call exp_parts(u%high, u%low, size_high, size_low, exponent)
     call sin_parts(v%high, 0_int64, s, s_low, s_error)
