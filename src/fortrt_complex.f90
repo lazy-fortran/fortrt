@@ -126,7 +126,7 @@ contains
     call log_parts(squares%high, high, low, error)
     length = exact_sum(high, low + squares%low/squares%high)
     length = pair(0.5_real64*length%high, 0.5_real64*length%low)
-    if (is_short .and. small_part > 0.01_real64*large_part) then
+    if (is_short .and. small_part > 1.0e-30_real64*large_part) then
       call find_angle(large_part, small_part, angle)
       angle_error = 1.01_real64*angle%high*2.0_real64**(-64)
       if (abs(aimag(z)) > abs(real(z))) angle = pi_half - angle
@@ -159,7 +159,7 @@ contains
     w = cmplx(x, y, real64)
   end subroutine quick_power
 
-  !> atan(y/x), x/100 < y <= x, from the point turned by the angle in usual precision. Sine and cosine are wrong by less
+  !> atan(y/x), 1e-30 x < y <= x, from the point turned by the angle in usual precision. Sine and cosine are wrong by less
   !> than 2**(-65) of their size, which turns the point by less than 2**(-64) sin(angle) cos(angle)
   pure subroutine find_angle(x, y, angle)
     real(real64), intent(in) :: x, y
