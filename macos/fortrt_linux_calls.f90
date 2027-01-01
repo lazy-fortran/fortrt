@@ -1,7 +1,8 @@
 !> The calls of Linux on x86-64 with the C library of macOS. The library uses these numbers for every system, see fortrt_system.f90.
 !> The result is that of Linux: below 0 the number of the error. Structures have the form of Linux.
 module fortrt_linux_calls
-  use, intrinsic :: iso_c_binding, only: c_int, c_int16_t, c_int64_t, c_ptr, c_char, c_null_char, c_f_pointer, c_loc, c_null_ptr
+  use, intrinsic :: iso_c_binding, only: c_int, c_int16_t, c_int32_t, c_int64_t, c_size_t, c_ptr, c_char, c_null_char, &
+    c_f_pointer, c_loc, c_null_ptr
   implicit none
   private
   public :: fortrt_linux_call, skipped_words
@@ -167,6 +168,25 @@ module fortrt_linux_calls
       import :: c_int
       integer(c_int) :: r
     end function c_yield
+    function c_sleep_at(place, value, bytes, flags) bind(c, name='os_sync_wait_on_address') result(r)
+      import :: c_int, long, c_size_t, c_int32_t
+      integer(long), value :: place, value
+      integer(c_size_t), value :: bytes
+      integer(c_int32_t), value :: flags
+      integer(c_int) :: r
+    end function c_sleep_at
+    function c_wake_at(place, bytes, flags) bind(c, name='os_sync_wake_by_address_all') result(r)
+      import :: c_int, long, c_size_t, c_int32_t
+      integer(long), value :: place
+      integer(c_size_t), value :: bytes
+      integer(c_int32_t), value :: flags
+      integer(c_int) :: r
+    end function c_wake_at
+    function c_sysconf(name) bind(c, name='sysconf') result(r)
+      import :: c_int, long
+      integer(c_int), value :: name
+      integer(long) :: r
+    end function c_sysconf
     function c_kill(process, number) bind(c, name='kill') result(r)
       import :: c_int
       integer(c_int), value :: process, number
@@ -337,6 +357,13 @@ contains
     case (186)
       r = c_thread_number(0_long, name(1))
       if (r == 0) r = name(1)
+    case (202)                                       ! futex: sleep as long as the 4 bytes at a are c, or wake all who sleep there
+      r = 0
+      if (iand(b, 127_long) == 0) r = c_sleep_at(a, iand(c, 4294967295_long), 4_c_size_t, 0_c_int32_t)
+      if (iand(b, 127_long) == 1) r = c_wake_at(a, 4_c_size_t, 0_c_int32_t)
+      if (r > 0) r = 0
+    case (204)                                       ! the processors for this program: one bit for each
+      r = put_processors(c)
     case (228)
       if (a < 0 .or. a > 3) then
         r = invalid
@@ -349,6 +376,20 @@ contains
     end select
     if (r == -1) r = -int(error_there(), long)
   end function fortrt_linux_call
+
+  function put_processors(address) result(r)
+    integer(long), intent(in) :: address
+    integer(long) :: r
+    integer(c_int), parameter :: online = 58         ! _SC_NPROCESSORS_ONLN
+    integer(long), pointer :: set(:)
+    integer :: i
+    call c_f_pointer(transfer(address, no_place), set, [16])
+    set = 0
+    do i = 0, int(min(c_sysconf(online), 1024_long)) - 1
+      set(i/64 + 1) = ibset(set(i/64 + 1), mod(i, 64))
+    end do
+    r = 128
+  end function put_processors
 
   !> The number that Linux gives the last error. They agree up to 34, except 11
   function error_there() result(number)
