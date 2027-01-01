@@ -960,7 +960,10 @@ contains
     y = 0
     if (.not. x == x) y = x + x
     if (.not. is_finite(x)) return
-    if (a <= near_limit) then
+    if (a <= 0) then
+      if (order == 0) y = 1
+      return
+    else if (a <= near_limit) then
       if (order < 400) y = value(near_j(order, a))
     else if (order <= a) then                        ! upwards from J_0 and J_1
       call far_values(0, a, before, ignored)

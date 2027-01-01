@@ -92,6 +92,7 @@ contains
       end do
     end do
     if (bessel_yn_i8(2_int64, 1.0e-299_dp) > -huge(x)) wrong = wrong + 1
+    if (any([bessel_jn_i8(0_int64, 0.0_dp) - 1, bessel_jn_i8(3_int64, 0.0_dp), bessel_jn_i8(3000_int64, -0.0_dp)] /= 0)) wrong = wrong + 1
     if (abs(bessel_jn_i8(3_int64, -2.0_dp) + bessel_jn_i8(3_int64, 2.0_dp)) > 0) wrong = wrong + 1
   end subroutine check_orders
 
