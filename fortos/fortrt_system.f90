@@ -7,8 +7,8 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_environment_words, &
-            read_memory_of, size_of_name
+            call_system, find_file, is_folder, system_nanoseconds, system_processors, read_command_words, &
+            read_environment_words, read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -552,6 +552,11 @@ contains
       call fortrt_system_call(14_int64, 1_int64, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, time)
     end if
   end function system_nanoseconds
+
+  function system_processors() result(count)         !! a process of FortOS has one thread
+    integer :: count
+    count = 1
+  end function system_processors
 
   subroutine read_command_words(text, count)
     character(len=*), intent(inout) :: text
