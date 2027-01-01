@@ -6,11 +6,15 @@ program make_fast_tables
   integer, parameter :: dp = real64, qp = real128
   integer(int64), parameter :: first_bits = int(z'3FE6000000000000', int64) + shiftl(1_int64, 44)
   real(dp), parameter :: step = 2.0_dp**(-42)        ! of the logarithms, so that they can be added to k ln(2) without an error
-  integer, parameter :: log_places = 128, erf_places = 512
+  integer, parameter :: log_places = 128, erf_places = 512, exp_places = 128
   integer, parameter :: atan_places = 82
   real(dp) :: arcs(4, 0:atan_places - 1), powers(4, 0:log_places - 1)
   real(dp) :: logs(2, 0:log_places - 1), errors(3, 0:erf_places - 1)
+  real(dp) :: exponentials(2, 0:exp_places - 1)
   integer :: i
+  do i = 0, exp_places - 1
+    call find_exp(i, exponentials(:, i))
+  end do
   do i = 0, log_places - 1
     call find_log(i, logs(:, i))
     call find_power(i, powers(:, i))
@@ -27,15 +31,27 @@ program make_fast_tables
   print '(a)', '  implicit none'
   print '(a)', '  private'
   print '(a)', '  public :: log_places, log_table, erf_places, erf_table, atan_places, atan_table, pow_places, &'
-  print '(a)', '            pow_table'
+  print '(a)', '            pow_table, exp_places, exp_table'
   print '(a)', ''
   call show('log', 2, log_places, reshape(logs, [size(logs)]))
   call show('erf', 3, erf_places, reshape(errors, [size(errors)]))
   call show('atan', 4, atan_places, reshape(arcs, [size(arcs)]))
   call show('pow', 4, log_places, reshape(powers, [size(powers)]))
+  call show('exp', 2, exp_places, reshape(exponentials, [size(exponentials)]))
   print '(a)', 'end module fortrt_fast_tables'
 
 contains
+
+  ! 2**(i/128): what its real lacks, relative to it, and the real itself, whose bits are smaller by i*2**45. See exp_r8
+  subroutine find_exp(i, entry)
+    integer, intent(in) :: i
+    real(dp), intent(out) :: entry(2)
+    real(qp) :: exact
+    exact = 2.0_qp**(real(i, qp)/exp_places)
+    entry(2) = real(exact, dp)
+    entry(1) = real((exact - entry(2))/exact, dp)
+    entry(2) = transfer(transfer(entry(2), 0_int64) - shiftl(int(i, int64), 45), 1.0_dp)
+  end subroutine find_exp
 
   ! 1/c and log(c) for the middle c of a part of the numbers from 0.6875 to 1.375, see log_r8
   subroutine find_log(i, entry)

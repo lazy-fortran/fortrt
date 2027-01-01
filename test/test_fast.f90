@@ -11,7 +11,7 @@ program test_fast
                         f_atan2 = 17, f_hypot = 18, f_pow = 19
   character(len=5), parameter :: names(19) = ['exp  ', 'log  ', 'sin  ', 'cos  ', 'erf  ', 'tan  ', 'atan ', 'asin ', 'acos ', &
                                               'sinh ', 'cosh ', 'tanh ', 'log10', 'asinh', 'acosh', 'atanh', 'atan2', 'hypot', 'pow  ']
-  real(dp), parameter :: limits(19) = [0.7_dp, 0.9_dp, 0.9_dp, 0.9_dp, 0.6_dp, 0.95_dp, 0.7_dp, 0.7_dp, 0.7_dp, 0.9_dp, 0.75_dp, &
+  real(dp), parameter :: limits(19) = [0.52_dp, 0.9_dp, 0.9_dp, 0.9_dp, 0.6_dp, 0.95_dp, 0.7_dp, 0.7_dp, 0.7_dp, 0.9_dp, 0.75_dp, &
                                        0.9_dp, 0.95_dp, 0.9_dp, 0.8_dp, 0.8_dp, 0.6_dp, 1.0_dp, 0.7_dp]
   integer :: wrong = 0
 

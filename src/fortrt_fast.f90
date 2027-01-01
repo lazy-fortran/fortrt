@@ -1,5 +1,5 @@
 !> Elementary functions for real64, short and without branches: the compiler writes them in place of their calls and can take
-!> several numbers at once. The result is the same for each number of lanes. The error is below 0.7 units in the last place for exp,
+!> several numbers at once. The result is the same for each number of lanes. The error is below 0.52 units in the last place for exp,
 !> 0.8 for log and 0.9 for sin and cos, see test/test_fast.f90.
 !>
 !> Each function reduces its argument, takes a polynomial of tools/make_fast_series.f90 for the rest, and adds the large term last,
@@ -11,7 +11,7 @@ module fortrt_fast
   use fortrt_mathematics, only: exact_tan => tan_r8, exact_atan2 => atan2_r8, exact_sinh => sinh_r8, exact_cosh => cosh_r8, &
                                 exact_log10 => log10_r8, exact_asinh => asinh_r8, exact_acosh => acosh_r8, &
                                 exact_atanh => atanh_r8, exact_hypot => hypot_r8
-  use fortrt_fast_tables, only: log_table, pow_table, erf_table, atan_table
+  use fortrt_fast_tables, only: log_table, pow_table, erf_table, atan_table, exp_table
   use fortrt_elementary, only: exact_exp => exp_r8, exact_log => log_r8, exact_sin => sin_r8, exact_cos => cos_r8, &
                                 exact_power => power_r8_r8
   implicit none
@@ -26,6 +26,8 @@ module fortrt_fast
   ! Adding it rounds a number below 2**51 to an integer, which is then in the last bits
   real(dp), parameter :: to_integer = 6755399441055744.0_dp
   real(dp), parameter :: per_ln2 = 1.4426950408889634_dp, per_half_pi = 0.6366197723675814_dp
+  real(dp), parameter :: per_part = 1.8466496523378731e+02_dp, part_1 = 5.4152123481245726e-03_dp, & ! 128/ln(2), ln(2)/128
+                         part_2 = 1.8117553233174215e-19_dp
   ! ln(2) and pi/2 as sums. The first parts have so few digits that their products with the integers below are exact
   real(dp), parameter :: ln2_1 = 6.9314718036912382e-01_dp, ln2_2 = 1.9082149292705877e-10_dp
   real(dp), parameter :: half_pi_1 = 1.5707963267341256e+00_dp, half_pi_2 = 6.0771005063039660e-11_dp, &
@@ -45,26 +47,22 @@ contains
   pure elemental function exp_r8(x) result(y)
     real(dp), intent(in) :: x
     real(dp) :: y
-    real(dp) :: t, k, a, b, r, rest, square, fourth, p, one
+    real(dp) :: t, k, r, square, p
+    integer(int64) :: bits, place
     if (x < -746) then                               ! often in sums with exp(-x**2)
       y = 0
       return
     end if
-    t = x*per_ln2 + to_integer                       ! x = k ln(2) + r + rest
+    t = x*per_part + to_integer                      ! x = k ln(2)/128 + r, |r| < 0.0028
     k = t - to_integer
-    a = x - k*ln2_1
-    b = k*ln2_2
-    r = a - b
-    rest = (a - r) - b
-    square = r*r                                     ! exp(r) = 1 + r + r**2 p
-    fourth = square*square
-    p = ((0.5_dp + r*1.6666666666666671e-01_dp) + square*(4.1666666666666671e-02_dp + r*8.3333333333261411e-03_dp)) + &
-        fourth*(((1.3888888888883752e-03_dp + r*1.9841269874800493e-04_dp) + &
-                 square*(2.4801587325533363e-05_dp + r*2.7557255425746435e-06_dp)) + &
-                fourth*((2.7557273661348637e-07_dp + r*2.5105206373957011e-08_dp) + square*2.0914679376583935e-09_dp))
-    one = 1 + r
-    y = one + (((r - (one - 1)) + rest) + square*p)  ! only two operations wait for p
-    y = transfer(transfer(y, 0_int64) + shiftl(transfer(t, 0_int64), 52), y)
+    bits = transfer(t, 0_int64)
+    place = iand(bits, 127_int64)
+    r = fused(-k, part_2, fused(-k, part_1, x))      ! the inner sum is exact
+    square = r*r
+    p = (exp_table(1, place) + r) + (square*(0.5_dp + r*1.6666666666666666e-01_dp) + &
+                                     (square*square)*(4.1666666666666664e-02_dp + r*8.3333333333333332e-03_dp))
+    y = transfer(transfer(exp_table(2, place), 0_int64) + shiftl(bits, 45), y)
+    y = fused(y, p, y)
     y = rare_exp(y, .not. abs(x) <= 708, x)
   end function exp_r8
 
