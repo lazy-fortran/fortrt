@@ -128,19 +128,19 @@ contains
     length = pair(0.5_real64*length%high, 0.5_real64*length%low)
     if (is_short .and. small_part > 0.01_real64*large_part) then
       call find_angle(large_part, small_part, angle)
+      angle_error = 1.01_real64*angle%high*2.0_real64**(-64)
       if (abs(aimag(z)) > abs(real(z))) angle = pi_half - angle
       if (real(z) < 0) angle = (pi_half - angle) + pi_half
       if (aimag(z) < 0) angle = -angle
-      angle_error = 2.0_real64**(-62)
     else
       angle = atan2_pair(aimag(z), real(z))
-      angle_error = 2.0_real64**(-95)
+      angle_error = abs(angle%high)*2.0_real64**(-95)
     end if
     u = length*real(p) - angle*aimag(p)
     v = angle*real(p) + length*aimag(p)
     if (.not. (abs(u%high) < 600 .and. abs(v%high) < 1.0e6_real64)) return
     ! Of u and v: those of the logarithm, and the last digits of products and sums
-    error = (abs(real(p)) + abs(aimag(p)))*(error + abs(length%high)*2.0_real64**(-95) + abs(angle%high)*angle_error)
+    error = (abs(real(p)) + abs(aimag(p)))*(error + abs(length%high)*2.0_real64**(-95) + angle_error + abs(angle%high)*2.0_real64**(-95))
     if (error > 2.0_real64**(-56)) return
     call exp_parts(u%high, u%low, size_high, size_low, exponent)
     call sin_parts(v%high, 0_int64, s, s_low, s_error)
@@ -159,7 +159,8 @@ contains
     w = cmplx(x, y, real64)
   end subroutine quick_power
 
-  !> atan(y/x), x/100 < y <= x, from the point turned by the angle in usual precision. The relative error is below 2**(-63)
+  !> atan(y/x), x/100 < y <= x, from the point turned by the angle in usual precision. Sine and cosine are wrong by less
+  !> than 2**(-65) of their size, which turns the point by less than 2**(-64) sin(angle) cos(angle)
   pure subroutine find_angle(x, y, angle)
     real(real64), intent(in) :: x, y
     type(pair), intent(out) :: angle
