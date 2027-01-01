@@ -2,6 +2,7 @@ program test_complex
     !! Complex functions against sums in real numbers of 16 bytes: the error is measured in units of the larger part.
     use, intrinsic :: iso_fortran_env, only: int64, real64, real128
     use fortrt_complex
+    use fortrt_quick, only: quick_power => power_c8_c8
     use fortrt_wide_complex, only: power_c16_c16
     implicit none
     integer, parameter :: r = real64, q = real128, functions = 17
@@ -90,8 +91,10 @@ contains
     subroutine check_powers()   !! z**p rounded from 33 digits: real, whole, half and complex exponents, z near 1 and the axes
         complex(r) :: p, w
         complex(q) :: t
+        real(r) :: largest
         integer :: k, different
         different = 0
+        largest = 0
         do i = 1, 20000
             call random_number(a)
             x = sign(10.0_r**(a(1)*8 - 4), a(3) - 0.5_r)
@@ -109,14 +112,31 @@ contains
             z = cmplx(x, y, r)
             w = power_c8_c8(z, p)
             t = power_c16_c16(cmplx(z, kind=q), cmplx(p, kind=q))
+            if (abs(t) > 1.0e-290_q .and. abs(t) < 1.0e300_q) then
+                w = quick_power(z, p)
+                largest = max(largest, units(real(w), real(t)), units(aimag(w), aimag(t)))
+                w = power_c8_c8(z, p)
+            end if
             if (all(transfer(w, [0_int64]) == transfer(cmplx(t, kind=r), [0_int64]))) cycle
             different = different + 1
             if (different < 4) print '(a, 8es25.16)', 'power: ', z, p, w, cmplx(t, kind=r)
         end do
+        print '(a, f9.4)', 'quick power', largest
+        if (.not. largest < 1) then
+            print *, 'wrong: a part of a quick power has an error of 1 unit'
+            is_wrong = .true.
+        end if
         if (different == 0) return
         print *, 'wrong: last bits of powers, ', different
         is_wrong = .true.
     end subroutine check_powers
+
+    elemental function units(w, t) result(e)          !! the error of w in units of its last place
+        real(r), intent(in) :: w
+        real(q), intent(in) :: t
+        real(r) :: e
+        e = real(abs(w - t)/spacing(real(t, r)), r)
+    end function units
 
     subroutine expect(w, t, name)
         complex(r), intent(in) :: w, t

@@ -4,6 +4,7 @@ module fortrt_intrinsics
   use, intrinsic :: iso_fortran_env, only: int64, real64
   implicit none
   private
+  public :: high_product_i8
   public :: leadz_i8, trailz_i8, popcnt_i8, poppar_i8, ishftc_i8, modulo_i8, power_i8_i8, power_u8_u8, &
             aint_r8, anint_r8, nint_r8, dim_i8, dim_r8, floor_r8, ceiling_r8, mod_r8, modulo_r8, &
             adjustl_t, adjustr_t, repeat_t, f_c_string_t, scan_t, verify_t, index_t
@@ -23,6 +24,21 @@ contains
     ones = ior(ones, ishft(ones, -32))
     count = 64 - popcnt_i8(ones)
   end function leadz_i8
+
+  !> The upper 64 bits of the product of two numbers without sign. ffc has an instruction in place of its calls
+  pure function high_product_i8(a, b) result(high)
+    integer(int64), intent(in) :: a, b
+    integer(int64) :: high
+    integer(int64), parameter :: half = 2_int64**32 - 1
+    integer(int64) :: a_high, a_low, b_high, b_low, middle, carry
+    a_high = ishft(a, -32)
+    a_low = iand(a, half)
+    b_high = ishft(b, -32)
+    b_low = iand(b, half)
+    middle = a_high*b_low + ishft(a_low*b_low, -32)
+    carry = iand(middle, half) + a_low*b_high
+    high = a_high*b_high + ishft(middle, -32) + ishft(carry, -32)
+  end function high_product_i8
 
   !> i**n. A result with more bits loses the first ones, as with repeated multiplication
   pure function power_i8_i8(i, n) result(power)

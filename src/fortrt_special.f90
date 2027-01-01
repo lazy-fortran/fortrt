@@ -29,7 +29,7 @@ module fortrt_special
   real(dp), parameter :: two_by_pi = 0.6366197723675814_dp, two_by_pi_low = -3.935735335036497e-17_dp
   real(dp), parameter :: per_root_pi = 0.5641895835477563_dp, per_root_pi_low = 7.66772980658294e-18_dp        ! 1/sqrt(pi)
   real(dp), parameter :: euler = 0.5772156649015329_dp
-  integer(int64), parameter :: most_steps = 2000
+  integer(int64), parameter :: most_steps = 1000000, shortened = 1000
   real(dp), parameter :: last_piece = 40, largest_angle = 1.0e12_dp, half_e = 1.3591409142295225_dp, clearly = 0.015625_dp, &
                          near_zero = 2.44140625e-4_dp
 
@@ -336,8 +336,11 @@ contains
       return
     end if
     if (n <= a) then
-      call first_orders(a, .false., j0, j1)
-      call go_up(n, a, j0, j1, clearly*(1 + 0.0625_dp*n), y, is_sure)
+      is_sure = .false.
+      if (n < shortened) then                        ! the error grows with n, beyond this too much for most numbers
+        call first_orders(a, .false., j0, j1)
+        call go_up(n, a, j0, j1, clearly*(1 + 0.0625_dp*n), y, is_sure)
+      end if
       if (.not. is_sure) then
         call better_orders(a, .false., j0, j1)
         call go_up(n, a, j0, j1, near_zero, y, is_sure)

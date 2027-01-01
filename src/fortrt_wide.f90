@@ -5,8 +5,10 @@ module fortrt_wide
   use fortrt_wide_numbers, only: wide_number, unpack_wide, pack_wide, unpack_short, pack_short, add_numbers, &
                                  multiply_numbers, divide_numbers, root_of_number, compare_numbers, number_of_integer, &
                                  integer_of_number, c_finite, c_zero, c_infinite, c_nan
+  use fortrt_intrinsics, only: high_product_i8
   implicit none
   private
+  public :: add_r16, multiply_r16, divide_r16, compare_r16
   public :: operate, compare, change_sign, root, from_real, to_real, from_integer, to_integer, change_kind, &
             operate_long, negate_long, shift_long, compare_long, long_from_real, long_to_real, long_from_wide, &
             long_to_wide, long_from_integer, is_integer_out, is_real_out, &
@@ -19,10 +21,14 @@ module fortrt_wide
   ! Bits of the state of the processor's own real numbers, which holds the flags of these numbers too
   integer(int64), parameter :: invalid = 1, divided_by_zero = 4, overflow = 8, underflow = 16, inexact = 32
   integer, parameter :: bias = 16383, infinite = 32767
-  ! Fractions of the direct paths: 113 bits and 3 more for rounding, in two parts with 58 bits or in four with 29
+  ! Fractions of quotients and roots: 113 bits and 3 more for rounding, in two parts with 58 bits or in four with 29
   integer(int64), parameter :: two_29 = 536870912_int64, two_57 = 144115188075855872_int64, two_58 = 288230376151711744_int64
-  integer(int64), parameter :: two_48 = 281474976710656_int64, two_55 = 36028797018963968_int64, two_62 = 4611686018427387904_int64
-  integer(int64), parameter :: two_33 = 8589934592_int64, top_bit = ishft(1_int64, 63)
+  integer(int64), parameter :: two_48 = 281474976710656_int64, two_62 = 4611686018427387904_int64
+  integer(int64), parameter :: two_61 = 2305843009213693952_int64
+  real(real64), parameter :: two_to_114 = 2.0_real64**114
+  integer(int64), parameter :: two_33 = 8589934592_int64, top_bit = ishft(1_int64, 63), without_sign = huge(1_int64)
+  ! Their sum and difference show whether the processor rounds to the nearest number, and raise inexact
+  real(real64), volatile :: one = 1, little = 2.0_real64**(-60)
 
   interface
     subroutine fortrt_get_float_state(state)
@@ -163,12 +169,25 @@ contains
     integer, intent(in) :: operation, kind
     integer(int64), intent(in) :: b(2), a(2)
     integer(int64), intent(inout) :: c(2)
-    type(wide_number) :: x, y, z
-    logical :: is_done
-    if (kind == 16) then
-      call operate_directly(operation, c, b, a, is_done)
-      if (is_done) return
+    if (kind /= 16) then
+      call operate_exactly(operation, kind, c, b, a)
+    else if (operation == o_add) then
+      call add_r16(0, c, b, a)
+    else if (operation == o_subtract) then
+      call add_r16(1, c, b, a)
+    else if (operation == o_multiply) then
+      call multiply_r16(c, b, a)
+    else
+      call divide_r16(c, b, a)
     end if
+  end subroutine operate
+
+  !> For all numbers and directions
+  subroutine operate_exactly(operation, kind, c, b, a)
+    integer, intent(in) :: operation, kind
+    integer(int64), intent(in) :: b(2), a(2)
+    integer(int64), intent(inout) :: c(2)
+    type(wide_number) :: x, y, z
     call unpack_wide(kind, a(1), a(2), x)
     call unpack_wide(kind, b(1), b(2), y)
     select case (operation)
@@ -186,80 +205,250 @@ contains
     if (z%class == c_nan .and. x%class /= c_nan .and. y%class /= c_nan) call raise(invalid)
     if (z%class == c_infinite .and. x%class /= c_infinite .and. y%class /= c_infinite) call raise(divided_by_zero)
     call pack_result(kind, z, c)
-  end subroutine operate
+  end subroutine operate_exactly
 
-  !> c = a + b and so on if the numbers and the result have their usual form, without 0, very small and infinite ones
-  subroutine operate_directly(operation, c, b, a, is_done)
-    integer, intent(in) :: operation
+  ! ------ Kind 16. Fractions have 128 bits in two parts. What lies behind them is 1 in the last bit. Only what programs rarely
+  ! need is a branch: signs, order and the first bit of a result change from one number to the next
+
+  !> c = a + b, or a - b if turn is 1
+  subroutine add_r16(turn, c, b, a)
+    integer, intent(in) :: turn
     integer(int64), intent(in) :: b(2), a(2)
     integer(int64), intent(inout) :: c(2)
-    logical, intent(out) :: is_done
-    integer(int64) :: a_high, a_low, b_high, b_low, high, low, sign_a, sign_b
-    integer :: a_exponent, b_exponent, exponent
-    is_done = .false.
-    a_exponent = int(iand(ishft(a(2), -48), 32767_int64))
-    b_exponent = int(iand(ishft(b(2), -48), 32767_int64))
-    if (a_exponent == 0 .or. b_exponent == 0 .or. a_exponent == infinite .or. b_exponent == infinite) return
-    a_high = ior(ishft(ior(iand(a(2), two_48 - 1), two_48), 9), ishft(a(1), -55))
-    a_low = iand(ishft(a(1), 3), two_58 - 1)
-    b_high = ior(ishft(ior(iand(b(2), two_48 - 1), two_48), 9), ishft(b(1), -55))
-    b_low = iand(ishft(b(1), 3), two_58 - 1)
-    sign_a = ishft(a(2), -63)
-    sign_b = ishft(b(2), -63)
-    if (operation == o_subtract) sign_b = 1 - sign_b
-    if (operation == o_multiply) then
-      sign_a = ieor(sign_a, sign_b)
-      exponent = a_exponent + b_exponent - bias
-      call multiply_parts(a_high, a_low, b_high, b_low, high, low, exponent)
-    else if (operation == o_divide) then
-      sign_a = ieor(sign_a, sign_b)
-      exponent = a_exponent - b_exponent + bias
-      call divide_parts(a_high, a_low, b_high, b_low, high, low, exponent)
-    else if (a_exponent > b_exponent .or. (a_exponent == b_exponent .and. &
-                                           (a_high > b_high .or. (a_high == b_high .and. a_low >= b_low)))) then
-      exponent = a_exponent
-      call add_parts(a_high, a_low, b_high, b_low, a_exponent - b_exponent, sign_a /= sign_b, high, low, exponent)
-      if (high == 0) sign_a = 0
-    else
-      exponent = b_exponent
-      call add_parts(b_high, b_low, a_high, a_low, b_exponent - a_exponent, sign_a /= sign_b, high, low, exponent)
-      sign_a = sign_b
-    end if
-    if (high == 0) then                              ! a - a
-      c(1) = 0
-      c(2) = merge(top_bit, 0_int64, rounds_down())
-      is_done = .true.
+    integer(int64) :: x_high, x_low, y_high, y_low, high, low, mask, change, lost, sign_bit
+    integer :: exponent, other, places, empty
+    x_high = a(2)
+    x_low = a(1)
+    y_high = ieor(b(2), ishft(int(turn, int64), 63))
+    y_low = b(1)
+    high = iand(x_high, without_sign)
+    low = iand(y_high, without_sign)
+    mask = -merge(1_int64, 0_int64, high < low)
+    if (high == low) mask = -merge(1_int64, 0_int64, blt(x_low, y_low))
+    change = iand(ieor(x_high, y_high), mask)        ! x becomes the larger one
+    x_high = ieor(x_high, change)
+    y_high = ieor(y_high, change)
+    change = iand(ieor(x_low, y_low), mask)
+    x_low = ieor(x_low, change)
+    y_low = ieor(y_low, change)
+    exponent = int(iand(shiftr(x_high, 48), 32767_int64))
+    other = int(iand(shiftr(y_high, 48), 32767_int64))
+    if (exponent == infinite .or. other == 0) then
+      if (exponent /= infinite .and. exponent /= 0 .and. ior(iand(y_high, without_sign), y_low) == 0) then
+        c(1) = x_low                                 ! and 0
+        c(2) = x_high
+      else
+        call operate_exactly(o_add + turn, 16, c, b, a)
+      end if
       return
     end if
-    if (exponent < 1 .or. exponent > 32765) return
-    call finish(high, low, exponent, sign_a, c)
-    is_done = .true.
-  end subroutine operate_directly
+    sign_bit = iand(x_high, top_bit)
+    mask = shifta(ieor(x_high, y_high), 63)
+    x_high = ior(two_62, ior(iand(shiftl(x_high, 14), two_62 - 1), shiftr(x_low, 50)))         ! the first bit stays free
+    x_low = shiftl(x_low, 14)
+    y_high = ior(two_62, ior(iand(shiftl(y_high, 14), two_62 - 1), shiftr(y_low, 50)))
+    y_low = shiftl(y_low, 14)
+    places = exponent - other
+    if (places < 64) then
+      places = iand(places, 63)
+      lost = shiftl(shiftl(y_low, 1), ieor(places, 63))
+      y_low = ior(shiftr(y_low, places), shiftl(shiftl(y_high, 1), ieor(places, 63)))
+      y_high = shiftr(y_high, places)
+    else if (places < 128) then
+      places = iand(places, 63)
+      lost = ior(y_low, shiftl(shiftl(y_high, 1), ieor(places, 63)))
+      y_low = shiftr(y_high, places)
+      y_high = 0
+    else
+      lost = 1
+      y_low = 0
+      y_high = 0
+    end if
+    y_low = ior(y_low, merge(1_int64, 0_int64, lost /= 0))
+    y_low = ieor(y_low, mask) - mask                 ! -y for different signs
+    y_high = ieor(y_high, mask) + iand(-mask, merge(1_int64, 0_int64, y_low == 0))
+    low = x_low + y_low
+    high = x_high + y_high + merge(1_int64, 0_int64, blt(low, x_low))
+    if (high == 0) then
+      high = low
+      low = 0
+      exponent = exponent - 64
+      if (high == 0) then                            ! a - a
+        c(1) = 0
+        c(2) = merge(top_bit, 0_int64, rounds_down())
+        return
+      end if
+    end if
+    empty = iand(leadz(high), 63)
+    high = ior(shiftl(high, empty), shiftr(shiftr(low, 1), ieor(empty, 63)))
+    low = shiftl(low, empty)
+    exponent = exponent + 1 - empty
+    if (exponent < 1 .or. exponent > 32765) then
+      call operate_exactly(o_add + turn, 16, c, b, a)
+    else
+      call finish(high, low, exponent, sign_bit, c)
+    end if
+  end subroutine add_r16
 
-  !> Rounds the 116 bits, whose first one is 1
+  subroutine multiply_r16(c, b, a)                   ! c = a b
+    integer(int64), intent(in) :: b(2), a(2)
+    integer(int64), intent(inout) :: c(2)
+    integer(int64) :: x_high, x_low, y_high, y_low, high, low, sign_bit, last, first_row, second_row, sum, more, carry
+    integer :: exponent, other, empty
+    exponent = int(iand(shiftr(a(2), 48), 32767_int64))
+    other = int(iand(shiftr(b(2), 48), 32767_int64))
+    sign_bit = iand(ieor(a(2), b(2)), top_bit)
+    if (exponent == 0 .or. other == 0 .or. exponent == infinite .or. other == infinite) then
+      if (exponent /= infinite .and. other /= infinite .and. (ior(iand(a(2), without_sign), a(1)) == 0 .or. &
+                                                              ior(iand(b(2), without_sign), b(1)) == 0)) then
+        c(1) = 0
+        c(2) = sign_bit
+      else
+        call operate_exactly(o_multiply, 16, c, b, a)
+      end if
+      return
+    end if
+    x_high = ior(top_bit, ior(shiftl(a(2), 15), shiftr(a(1), 49)))
+    x_low = shiftl(a(1), 15)
+    y_high = ior(top_bit, ior(shiftl(b(2), 15), shiftr(b(1), 49)))
+    y_low = shiftl(b(1), 15)
+    last = x_low*y_low                               ! the four products, each with two parts
+    first_row = x_low*y_high
+    second_row = x_high*y_low
+    sum = first_row + second_row
+    carry = merge(1_int64, 0_int64, blt(sum, first_row))
+    more = sum + high_product_i8(x_low, y_low)
+    carry = carry + merge(1_int64, 0_int64, blt(more, sum))
+    last = ior(last, more)
+    first_row = high_product_i8(x_low, y_high)
+    low = x_high*y_high
+    sum = first_row + high_product_i8(x_high, y_low)
+    high = high_product_i8(x_high, y_high) + merge(1_int64, 0_int64, blt(sum, first_row))
+    more = sum + low
+    high = high + merge(1_int64, 0_int64, blt(more, sum))
+    low = more + carry
+    high = high + merge(1_int64, 0_int64, blt(low, more))
+    low = ior(low, merge(1_int64, 0_int64, last /= 0))
+    empty = int(ieor(shiftr(high, 63), 1_int64))
+    high = shiftl(high, empty) + iand(shiftr(low, 63), int(empty, int64))
+    low = shiftl(low, empty)
+    exponent = exponent + other - bias + 1 - empty
+    if (exponent < 1 .or. exponent > 32765) then
+      call operate_exactly(o_multiply, 16, c, b, a)
+    else
+      call finish(high, low, exponent, sign_bit, c)
+    end if
+  end subroutine multiply_r16
+
+  !> c = a/b. The quotient with 126 bits is off by less than 40 units. Where the rounding could depend on them, and for exact
+  !> quotients, the slower way finds all bits
+  subroutine divide_r16(c, b, a)
+    integer(int64), intent(in) :: b(2), a(2)
+    integer(int64), intent(inout) :: c(2)
+    integer(int64) :: x_high, x_low, y_high, y_low, high, low, sign_bit, inverse, first, rest, rest_high, product, next
+    integer :: exponent, other, empty
+    exponent = int(iand(shiftr(a(2), 48), 32767_int64))
+    other = int(iand(shiftr(b(2), 48), 32767_int64))
+    if (exponent == 0 .or. other == 0 .or. exponent == infinite .or. other == infinite) then
+      call operate_exactly(o_divide, 16, c, b, a)
+      return
+    end if
+    sign_bit = iand(ieor(a(2), b(2)), top_bit)
+    exponent = exponent - other + bias
+    if (ior(b(1), iand(b(2), two_48 - 1)) == 0 .and. exponent > 0 .and. exponent < infinite) then
+      c(1) = a(1)                                    ! a power of 2
+      c(2) = ior(sign_bit, ior(shiftl(int(exponent, int64), 48), iand(a(2), two_48 - 1)))
+      return
+    end if
+    x_high = ior(top_bit, ior(shiftl(a(2), 15), shiftr(a(1), 49)))             ! 2**128 x with x from 1/2 to 1
+    x_low = shiftl(a(1), 15)
+    y_high = ior(top_bit, ior(shiftl(b(2), 15), shiftr(b(1), 49)))
+    y_low = shiftl(b(1), 15)
+    first = int(two_to_114/real(shiftr(y_high, 11), real64), int64)            ! 2**61/y with 52 bits
+    low = first*y_high                               ! rest: 2**114 (1 - first y/2**61)
+    rest = shiftl(two_61 - high_product_i8(first, y_high) - merge(1_int64, 0_int64, low /= 0), 53)
+    rest = ior(rest, shiftr(-low, 11))
+    inverse = 2*first + shifta(high_product_i8(first, rest) - iand(first, shifta(rest, 63)), 49)         ! 2**62/y
+    first = high_product_i8(x_high, inverse)         ! 2**62 x/y
+    low = first*y_low                                ! rest: 2**123 (x - first y/2**62), from three parts with 64 bits
+    product = first*y_high
+    high = product + high_product_i8(first, y_low)
+    rest_high = high_product_i8(first, y_high) + merge(1_int64, 0_int64, blt(high, product))
+    next = shiftl(x_low, 62)
+    product = ior(shiftr(x_low, 2), shiftl(x_high, 62))
+    rest = product - high
+    rest_high = shiftr(x_high, 2) - rest_high - merge(1_int64, 0_int64, blt(product, high))
+    low = merge(1_int64, 0_int64, blt(next, low))
+    rest_high = rest_high - iand(low, merge(1_int64, 0_int64, rest == 0))
+    rest = rest - low
+    rest = ior(shiftl(rest_high, 61), shiftr(rest, 3))
+    next = high_product_i8(inverse, rest) - iand(inverse, shifta(rest, 63))
+    high = first + shifta(next, 59)
+    low = ior(shiftl(next, 5), shiftr(inverse*rest, 59))
+    empty = iand(leadz(high), 63)
+    high = ior(shiftl(high, empty), shiftr(shiftr(low, 1), ieor(empty, 63)))
+    low = shiftl(low, empty)
+    exponent = exponent + 1 - empty
+    if (abs(iand(low, 16383_int64) - 8192) > 7936) then
+      exponent = exponent - 1 + empty
+      call divide_parts(shiftr(x_high, 6), iand(ior(shiftl(x_high, 52), shiftr(x_low, 12)), two_58 - 1), &
+                        shiftr(y_high, 6), iand(ior(shiftl(y_high, 52), shiftr(y_low, 12)), two_58 - 1), high, low, exponent)
+      high = ior(shiftl(high, 6), shiftr(low, 52))
+      low = shiftl(low, 12)
+    end if
+    if (exponent < 1 .or. exponent > 32765) then
+      call operate_exactly(o_divide, 16, c, b, a)
+    else
+      call finish(high, low, exponent, sign_bit, c)
+    end if
+  end subroutine divide_r16
+
+  !> 1 if the order of a and b is one of those in orders, which has a bit for each: 1: a < b, 2: a = b, 4: a > b, 8: one of them
+  !> is no number
+  function compare_r16(orders, b, a) result(answer)
+    integer, intent(in) :: orders
+    integer(int64), intent(in) :: b(2), a(2)
+    integer :: answer, order
+    integer(int64) :: x_high, x_low, y_high, y_low, mask
+    if (iand(a(2), without_sign) + merge(1_int64, 0_int64, a(1) /= 0) > infinite*two_48 .or. &
+        iand(b(2), without_sign) + merge(1_int64, 0_int64, b(1) /= 0) > infinite*two_48) then
+      order = 3
+    else
+      mask = shifta(a(2), 63)                        ! integers with two parts in the same order, the same for 0 and -0
+      x_low = ieor(a(1), mask) - mask
+      x_high = ieor(a(2), iand(mask, without_sign)) + iand(-mask, merge(1_int64, 0_int64, x_low == 0))
+      mask = shifta(b(2), 63)
+      y_low = ieor(b(1), mask) - mask
+      y_high = ieor(b(2), iand(mask, without_sign)) + iand(-mask, merge(1_int64, 0_int64, y_low == 0))
+      if (x_high == y_high) then
+        x_high = ieor(x_low, top_bit)
+        y_high = ieor(y_low, top_bit)
+      end if
+      order = 1 + merge(1, 0, x_high > y_high) - merge(1, 0, x_high < y_high)
+    end if
+    answer = iand(shiftr(orders, order), 1)
+  end function compare_r16
+
+  !> Rounds a fraction whose first bit is 1
   subroutine finish(high_bits, low_bits, exponent, sign_bit, c)
     integer(int64), intent(in) :: high_bits, low_bits, sign_bit
     integer, intent(in) :: exponent
     integer(int64), intent(inout) :: c(2)
-    integer(int64) :: high, low, rest
-    integer :: way
-    logical :: is_up
-    high = high_bits
-    low = low_bits
-    rest = iand(low, 7_int64)
-    low = ishft(low, -3)
-    is_up = rest > 4 .or. (rest == 4 .and. iand(low, 1_int64) == 1)
+    integer(int64) :: high, low, rest, up
+    rest = iand(low_bits, 32767_int64)
+    low = ior(shiftr(low_bits, 15), shiftl(high_bits, 49))
+    high = shiftr(high_bits, 15)
     if (rest /= 0) then
-      way = direction()
-      if (way > 0) is_up = is_outwards(way, sign_bit == 1)
+      if ((one + little) - (one - little) == 0) then
+        up = shiftr(rest + 16383 + iand(low, 1_int64), 15)           ! to the nearest one, that with an even last bit between two
+      else
+        up = merge(1, 0, is_outwards(direction(), sign_bit /= 0))
+      end if
+      low = low + up
+      if (low == 0) high = high + up                 ! may reach the next exponent
     end if
-    if (is_up) then
-      low = low + 1
-      high = high + ishft(low, -55)                  ! may reach the next exponent
-      low = iand(low, two_55 - 1)
-    end if
-    c(1) = ior(low, ishft(high, 55))
-    c(2) = ior(ishft(high, -9) + ishft(int(exponent - 1, int64), 48), ishft(sign_bit, 63))
+    c(1) = low
+    c(2) = ior(high + shiftl(int(exponent - 1, int64), 48), sign_bit)
   end subroutine finish
 
   !> Four digits with 29 bits. The rest a - root**2 stands in the limbs of rest, the lowest one first, and may be negative for a
@@ -339,98 +528,8 @@ contains
     end if
     high = high + ishft(low + two_62, -58) - 16
     low = ior(iand(low, two_58 - 1), t)
-    call finish(high, low, exponent, 0_int64, c)
+    call finish(ior(shiftl(high, 6), shiftr(low, 52)), shiftl(low, 12), exponent, 0_int64, c)
   end subroutine root_directly
-
-  !> The larger number and the other one, which is that many places lower
-  subroutine add_parts(a_high, a_low, b_high, b_low, places, is_difference, high, low, exponent)
-    integer(int64), intent(in) :: a_high, a_low, b_high, b_low
-    integer, intent(in) :: places
-    logical, intent(in) :: is_difference
-    integer(int64), intent(out) :: high, low
-    integer, intent(inout) :: exponent
-    integer(int64) :: lost
-    integer :: empty
-    high = b_high
-    low = b_low
-    if (places >= 116) then
-      high = 0
-      low = 1
-    else if (places >= 58) then
-      lost = ior(low, iand(high, ishft(1_int64, places - 58) - 1))
-      low = ishft(high, 58 - places)
-      high = 0
-      if (lost /= 0) low = ior(low, 1_int64)
-    else if (places > 0) then
-      lost = iand(low, ishft(1_int64, places) - 1)
-      low = ior(ishft(low, -places), iand(ishft(high, 58 - places), two_58 - 1))
-      high = ishft(high, -places)
-      if (lost /= 0) low = ior(low, 1_int64)
-    end if
-    if (.not. is_difference) then
-      low = a_low + low
-      high = a_high + high + ishft(low, -58)
-      low = iand(low, two_58 - 1)
-      if (high < two_58) return
-      low = ior(ior(ishft(low, -1), iand(low, 1_int64)), ishft(iand(high, 1_int64), 57))
-      high = ishft(high, -1)
-      exponent = exponent + 1
-      return
-    end if
-    low = a_low - low
-    high = a_high - high
-    if (low < 0) then
-      low = low + two_58
-      high = high - 1
-    end if
-    if (high >= two_57) return
-    if (high == 0) then
-      high = low
-      low = 0
-      exponent = exponent - 58
-      if (high == 0) return
-    end if
-    empty = leadz(high) - 6
-    high = ior(ishft(high, empty), ishft(low, empty - 58))
-    low = iand(ishft(low, empty), two_58 - 1)
-    exponent = exponent - empty
-  end subroutine add_parts
-
-  subroutine multiply_parts(a_high, a_low, b_high, b_low, high, low, exponent)
-    integer(int64), intent(in) :: a_high, a_low, b_high, b_low
-    integer(int64), intent(out) :: high, low
-    integer, intent(inout) :: exponent
-    integer(int64) :: a0, a1, a2, a3, b0, b1, b2, b3, sum, rest, last
-    a0 = iand(a_low, two_29 - 1)
-    a1 = ishft(a_low, -29)
-    a2 = iand(a_high, two_29 - 1)
-    a3 = ishft(a_high, -29)
-    b0 = iand(b_low, two_29 - 1)
-    b1 = ishft(b_low, -29)
-    b2 = iand(b_high, two_29 - 1)
-    b3 = ishft(b_high, -29)
-    sum = a0*b0
-    rest = iand(sum, two_29 - 1)
-    sum = ishft(sum, -29) + a0*b1 + a1*b0
-    rest = ior(rest, iand(sum, two_29 - 1))
-    sum = ishft(sum, -29) + a0*b2 + a1*b1 + a2*b0
-    rest = ior(rest, iand(sum, two_29 - 1))
-    sum = ishft(sum, -29) + a0*b3 + a1*b2 + a2*b1 + a3*b0
-    last = iand(sum, two_29 - 1)
-    sum = ishft(sum, -29) + a1*b3 + a2*b2 + a3*b1
-    low = iand(sum, two_29 - 1)
-    sum = ishft(sum, -29) + a2*b3 + a3*b2
-    low = ior(low, ishft(iand(sum, two_29 - 1), 29))
-    high = ishft(sum, -29) + a3*b3
-    if (high >= two_57) then
-      exponent = exponent + 1
-    else
-      high = ior(ishft(high, 1), ishft(low, -57))
-      low = ior(iand(ishft(low, 1), two_58 - 1), ishft(last, -28))
-      last = iand(last, two_29/2 - 1)
-    end if
-    if (ior(rest, last) /= 0) low = ior(low, 1_int64)
-  end subroutine multiply_parts
 
   !> Four digits with 29 bits, each from an estimate with 53 bits. One that is too large by 1 leaves a negative rest
   subroutine divide_parts(a_high, a_low, b_high, b_low, high, low, exponent)
@@ -510,20 +609,11 @@ contains
     integer, intent(in) :: operation, kind
     integer(int64), intent(in) :: b(2), a(2)
     integer :: answer
+    integer, parameter :: orders(o_equal:o_greater_equal) = [2, 13, 1, 3, 4, 6]
     type(wide_number) :: x, y
-    integer(int64) :: a_high, b_high
-    integer :: order
     if (kind == 16) then
-      a_high = iand(a(2), 9223372036854775807_int64)
-      b_high = iand(b(2), 9223372036854775807_int64)
-      if (a_high < infinite*two_48 .and. b_high < infinite*two_48 .and. ior(a_high, a(1)) /= 0) then
-        order = 1                                    ! numbers, and not two zeros with different signs
-        if (a(2) < b(2) .or. (a(2) == b(2) .and. ieor(a(1), top_bit) < ieor(b(1), top_bit))) order = -1
-        if (a(2) < 0 .and. b(2) < 0) order = -order
-        if (a(1) == b(1) .and. a(2) == b(2)) order = 0
-        answer = holds(operation, order)
-        return
-      end if
+      answer = compare_r16(orders(operation), b, a)
+      return
     end if
     call unpack_wide(kind, a(1), a(2), x)
     call unpack_wide(kind, b(1), b(2), y)
