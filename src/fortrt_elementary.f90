@@ -20,6 +20,7 @@ module fortrt_elementary
   private
   public :: exp_r4, exp_r8, log_r4, log_r8, sin_r4, sin_r8, cos_r4, cos_r8, power_r4_r4, power_r4_i8, &
             power_r8_r8, power_r8_i8
+  public :: exp_parts, log_parts, sin_parts, scaled
 
   ! Adding it rounds a number below 2**51 to an integer, which is then in the last bits
   real(real64), parameter :: to_integer = 6755399441055744.0_real64
