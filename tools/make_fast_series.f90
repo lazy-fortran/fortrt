@@ -3,12 +3,18 @@
 program make_fast_series
   use, intrinsic :: iso_fortran_env, only: real64, real128, int64
   implicit none
-  integer, parameter :: wp = real128, exponential = 1, sine = 2, cosine = 3, logarithm = 4
+  integer, parameter :: wp = real128, exponential = 1, sine = 2, cosine = 3, logarithm = 4, &
+    hyperbolic_sine = 5, hyperbolic_cosine = 6, arc_tangent = 7, arc_sine = 8
   real(wp), parameter :: ln2 = log(2.0_wp), pi = acos(-1.0_wp)
   call show('exp_series', exponential, -ln2/2, ln2/2, 10)
   call show('sin_series', sine, 0.0_wp, (pi/4)**2, 5)
   call show('cos_series', cosine, 0.0_wp, (pi/4)**2, 5)
-  call show('log_series', logarithm, sqrt(0.5_wp) - 1, sqrt(2.0_wp) - 1, 19)
+  call show('log_series', logarithm, -0.00395_wp, 0.00395_wp, 4)
+  call show('power_series', logarithm, -0.00393_wp, 0.00393_wp, 5)
+  call show('sinh_series', hyperbolic_sine, 0.0_wp, (ln2/2)**2, 5)
+  call show('cosh_series', hyperbolic_cosine, 0.0_wp, (ln2/2)**2, 6)
+  call show('atan_series', arc_tangent, 0.0_wp, 2.0_wp**(-10), 3)
+  call show('asin_series', arc_sine, 0.0_wp, 0.25_wp, 12)
   call show_parts('ln2', ln2, [21, 0, 0])
   call show_parts('half_pi', pi/2, [20, 20, 0])
 
@@ -52,7 +58,7 @@ contains
     integer :: k
     y = 0
     term = 1
-    do k = 0, 100
+    do k = 0, 150
       select case (which)
       case (exponential)                             ! (exp(x) - 1 - x)/x**2
         y = y + term/gamma(real(k + 3, wp))
@@ -66,6 +72,19 @@ contains
       case (logarithm)                               ! (log(1 + x) - x + x**2/2)/x**3
         y = y + term/(k + 3)
         term = -term*x
+      case (hyperbolic_sine)                         ! (sinh(r) - r)/r**3, x = r**2
+        y = y + term/gamma(real(2*k + 4, wp))
+        term = term*x
+      case (hyperbolic_cosine)                       ! (cosh(r) - 1)/x, x = r**2
+        y = y + term/gamma(real(2*k + 3, wp))
+        term = term*x
+      case (arc_tangent)                             ! (atan(r) - r)/r**3, x = r**2
+        y = y - term/(2*k + 3)
+        term = -term*x
+      case (arc_sine)                                ! (asin(r) - r)/r**3, x = r**2
+        if (k == 0) term = 0.5_wp
+        y = y + term/(2*k + 3)
+        term = term*x*(2*k + 3)/(2*k + 4)
       end select
     end do
   end function series

@@ -26,7 +26,7 @@ Fortran programs          C programs translated by ffc
 |---|---|
 | [fortrt_number](src/fortrt_number.f90) | integers and reals as text with the fewest digits or a given number of them, and text as number. Always correctly rounded |
 | [fortrt_elementary](src/fortrt_elementary.f90) | `exp`, `log`, `sin`, `cos`, `x**y` and `x**n` for `real32` and `real64`. Always correctly rounded, so with the same bits on every processor |
-| [fortrt_fast](src/fortrt_fast.f90) | `exp`, `log`, `sin` and `cos` for `real64` without branches, for compilers that write them in place of a call and take several numbers at once. Error below 0.9 units in the last place |
+| [fortrt_fast](src/fortrt_fast.f90) | 19 elementary functions for `real64`, among them `x**y`, with an error below one unit in the last place, for compilers with FMA that write them in place of a call and take several numbers at once. Their numbers come from [make_fast_series](tools/make_fast_series.f90) and [make_fast_tables](tools/make_fast_tables.f90) |
 | [fortrt_many_digits](src/fortrt_many_digits.f90) | the same functions with integers of up to 560 bits, for the cases that are too close to call |
 | [fortrt_mathematics](src/fortrt_mathematics.f90), [fortrt_pairs](src/fortrt_pairs.f90) | the other real functions of the standard from `tan` to `erfc_scaled`, correctly rounded except the Bessel functions (error up to 5.5 units in the last place) |
 | [fortrt_complex](src/fortrt_complex.f90) | functions of complex numbers, error up to 5 units in the last place of the larger part |

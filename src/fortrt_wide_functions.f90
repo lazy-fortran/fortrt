@@ -626,6 +626,10 @@ contains
   pure elemental function power_r16_r16(x, y) result(z)
     real(r16), intent(in) :: x, y
     real(r16) :: z
+    if (.not. (abs(x) > 0 .and. abs(x) <= huge(x) .and. abs(y) <= huge(y))) then
+      z = power_at_limit(x, y)
+      return
+    end if
     if (abs(y) <= 64) then                           ! many products lose more digits than exp and log
       if (abs(y - int(y, int64)) <= 0) then
         z = power_r16_i8(x, int(y, int64))
@@ -639,15 +643,35 @@ contains
         end if
       end if
     end if
-    if (.not. abs(x) > 0 .and. y > 0) then
-      z = 0
-    else if (x < 0 .and. abs(y) <= huge(y) .and. abs(y - aint_r16(y)) <= 0) then
+    if (x < 0 .and. abs(y - aint_r16(y)) <= 0) then
       z = exp_r16(y*log_r16(-x))
       if (abs(mod_r16(y, 2.0_r16)) > 0) z = -z
     else
       z = exp_r16(y*log_r16(x))
     end if
   end function power_r16_r16
+
+  pure elemental function power_at_limit(x, y) result(z)        ! 0, an infinity or no number among x and y
+    real(r16), intent(in) :: x, y
+    real(r16) :: z, a
+    a = abs(x)
+    z = 1
+    if (abs(y) <= 0 .or. abs(x - 1) <= 0) return
+    z = x + y
+    if (x /= x .or. y /= y) return
+    if (abs(y) > huge(y)) then
+      z = 1
+      if (abs(a - 1) <= 0) return
+      z = 0
+      if (a > 1 .eqv. y > 0) z = abs(y)
+      return
+    end if
+    z = a
+    if (y < 0) z = 1/a
+    if (abs(y - aint_r16(y)) <= 0) then
+      if (abs(mod_r16(y, 2.0_r16)) > 0) z = sign(z, x)
+    end if
+  end function power_at_limit
 
   pure elemental function exp_r16(x) result(y)
     real(r16), intent(in) :: x
@@ -1083,6 +1107,7 @@ contains
     t = x - 1
     if (x > 1.0e30_r16) y = log_r16(x) + ln2
     if (.not. x > 1.0e30_r16) y = log_plus_1(t + sqrt(t*(2 + t)))
+    if (x < 1) y = (x - x)/(x - x)
   end function acosh_r16
 
   pure elemental function atanh_r16(x) result(y)
@@ -1094,13 +1119,18 @@ contains
   pure elemental function hypot_r16(x, y) result(r)
     real(r16), intent(in) :: x, y
     real(r16) :: r, a, b
+    if (abs(x) > huge(x) .or. abs(y) > huge(y)) then
+      r = abs(merge(x, y, abs(x) > huge(x)))         ! also with a NaN
+      return
+    end if
+    if (x /= x .or. y /= y) then
+      r = x + y
+      return
+    end if
     a = max(abs(x), abs(y))
     b = min(abs(x), abs(y))
     r = a
-    if (a > huge(a) .or. .not. b > 0) then
-      if (x /= x .and. .not. abs(y) > huge(y) .or. y /= y .and. .not. abs(x) > huge(x)) r = x + y
-      return
-    end if
+    if (.not. b > 0) return
     r = a*sqrt(1 + (b/a)**2)
     if (a > 1.0e-2000_r16 .and. a < 1.0e2000_r16) r = sqrt(a*a + b*b)
   end function hypot_r16
@@ -1281,7 +1311,9 @@ contains
     real(r16), intent(in) :: x
     real(r16) :: y, term, part
     integer :: n, k
-    if (abs(x) >= 2.0625_r16) then
+    if (abs(x) > 9) then
+      y = sign(1.0_r16, x)
+    else if (abs(x) >= 2.0625_r16) then
       y = sign(1 - erfc_r16(abs(x)), x)
     else if (abs(x) >= 0.0625_r16) then
       k = nint(8*abs(x))
