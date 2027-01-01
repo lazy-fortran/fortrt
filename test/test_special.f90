@@ -76,7 +76,7 @@ contains
 
   !> Each region of J_n(x) and Y_n(x) has its own way: n above and below x, small x, and x beyond the tables
   subroutine check_orders()
-    integer, parameter :: orders(8) = [2, 3, 5, 12, 20, 21, 50, 300]
+    integer, parameter :: orders(9) = [2, 3, 5, 12, 20, 21, 50, 300, 3000]
     real(dp), parameter :: border(7) = [1.0e-3_dp, 0.3_dp, 3.0_dp, 30.0_dp, 45.0_dp, 1.0e3_dp, 1.0e8_dp]
     real(dp) :: x, part
     integer :: i, k, n, r
