@@ -3,6 +3,7 @@
 !> Near their zeros the Bessel functions are held to the units of 0.1, as the series lose digits there.
 program test_wide_functions
   use, intrinsic :: iso_fortran_env, only: int64
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_is_nan, ieee_positive_inf, ieee_quiet_nan
   use fortrt_wide_functions
   use fortrt_wide_complex
   implicit none
@@ -26,6 +27,7 @@ program test_wide_functions
     call check_complex(u, v)
   end do
   call check_zeros()
+  call check_limits()
   if (wrong > 0) error stop 'wide functions: results differ from those of the compiler'
   print *, 'wide functions: ok'
 
@@ -129,6 +131,31 @@ contains
     call compare_complex('power', power_c16_c16(u, v), u**v, 28)
     call compare_complex('whole power', power_c16_i8(u, -7_int64), u**(-7), 26)
   end subroutine check_complex
+
+  !> Infinity, no number, and arguments without a result
+  subroutine check_limits()
+    real(r16) :: infinity, none, value, expected, special(13)
+    integer :: i, k
+    infinity = ieee_value(infinity, ieee_positive_inf)
+    none = ieee_value(none, ieee_quiet_nan)
+    call compare('erf(-infinity)', erf_r16(-infinity), -1.0_r16, 0)
+    if (.not. ieee_is_nan(erf_r16(none))) call report('erf of no number', 1.0)
+    if (.not. ieee_is_nan(acosh_r16(-1.0e22_r16))) call report('acosh(-1e22)', 1.0)
+    if (.not. ieee_is_nan(hypot_r16(0.5_r16, none))) call report('hypot with no number', 1.0)
+    if (.not. hypot_r16(none, -infinity) > huge(x)) call report('hypot(no number, infinity)', 1.0)
+    special = [0.0_r16, -0.0_r16, 1.0_r16, -1.0_r16, 0.5_r16, -0.5_r16, 2.5_r16, -2.5_r16, 65.0_r16, -65.0_r16, &
+               infinity, -infinity, none]
+    do i = 1, size(special)
+      do k = 1, size(special)
+        value = power_r16_r16(special(i), special(k))
+        expected = special(i)**special(k)
+        if (ieee_is_nan(value) .and. ieee_is_nan(expected)) cycle
+        if (.not. (abs(expected) > 0 .and. abs(expected) <= huge(x))) call compare('power at a limit', value, expected, 0)
+        if (ieee_is_nan(value) .neqv. ieee_is_nan(expected)) call report('no number from a power', 1.0)
+        if (sign(1.0_r16, value) /= sign(1.0_r16, expected)) call report('sign of a power', 1.0)
+      end do
+    end do
+  end subroutine check_limits
 
   subroutine compare(name, value, expected, limit, least)
     character(*), intent(in) :: name

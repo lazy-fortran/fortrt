@@ -201,6 +201,9 @@ contains
     if (m%high < 1.0e-290_real64) then
       m = times_power(m, 100)
       n = -100
+    else if (m%high > 1.0e290_real64) then           ! the power below has to be a normal number
+      m = times_power(m, -100)
+      n = 100
     end if
     bits = transfer(m%high, bits)
     n = n + int(shiftr(bits, 52)) - 1023
