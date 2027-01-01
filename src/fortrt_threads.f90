@@ -10,6 +10,7 @@ module fortrt_threads
   implicit none
   private
   public :: run_team, thread_number, team_size, team_level, active_level, number_at_level, size_at_level, barrier
+  public :: keep_order
   public :: begin_loop, next_part, end_loop, begin_iteration, end_iteration, begin_ordered, end_ordered, post, wait_for
   public :: begin_distribute, set_team, is_first_team, enter_task, leave_task, region_key
   public :: begin_single, end_single, offer, offered
