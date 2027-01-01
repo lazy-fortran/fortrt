@@ -6,8 +6,8 @@ module fortrt_system
   implicit none
   private
   public :: open_file, close_file, read_file, write_file, set_place, file_size, cut_file, remove_file, can_use, last_error, &
-            call_system, find_file, is_folder, system_nanoseconds, read_command_words, read_environment_words, &
-            read_memory_of, size_of_name
+            call_system, find_file, is_folder, system_nanoseconds, system_processors, read_command_words, &
+            read_environment_words, read_memory_of, size_of_name
   public :: for_reading, for_writing, for_both, make_new, make_missing
 
   interface
@@ -178,6 +178,16 @@ contains
     call call_system(228_int64, int(clock, int64), transfer(c_loc(parts), 0_int64), 0_int64, ignored)
     time = parts(1)*1000000000_int64 + parts(2)
   end function system_nanoseconds
+
+  function system_processors() result(count)         !! that this program can use, 0: not known
+    integer :: count
+    integer(int64), target :: set(128)
+    integer(int64) :: length
+    set = 0
+    count = 0
+    call call_system(204_int64, 0_int64, 1024_int64, transfer(c_loc(set), 0_int64), length)
+    if (length > 0) count = sum(popcnt(set))
+  end function system_processors
 
   subroutine read_command_words(text, count)
     character(len=*), intent(inout) :: text
