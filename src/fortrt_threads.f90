@@ -7,6 +7,7 @@ module fortrt_threads
   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int8, int32, int64
   use fortrt_stop, only: end_text
+  use fortrt_system, only: system_processors
   implicit none
   private
   public :: run_team, thread_number, team_size, team_level, active_level, number_at_level, size_at_level, barrier
@@ -144,7 +145,7 @@ module fortrt_threads
   end interface
 
   integer(int64), parameter :: thread_place = 760
-  integer(int64), parameter :: c_yield = 24, c_futex = 202, c_processors = 204
+  integer(int64), parameter :: c_yield = 24, c_futex = 202
 
 contains
 
@@ -364,18 +365,8 @@ contains
   end subroutine read_number
 
   function processors() result(count)                !! that this program can use
-    integer :: count, i
-    integer(int64), target :: set(128)
-    integer(int64) :: result
-    set = 0
-    count = 0
-    call fortrt_system_call(c_processors, 0_int64, 1024_int64, address_of_long(set(1)), 0_int64, 0_int64, 0_int64, result)
-    if (result > 0) then
-      do i = 1, 128
-        count = count + popcnt(set(i))
-      end do
-    end if
-    count = max(count, 1)
+    integer :: count
+    count = max(system_processors(), 1)
   end function processors
 
   !> The settings of this thread, for omp_lib
