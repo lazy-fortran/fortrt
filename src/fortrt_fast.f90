@@ -1,28 +1,33 @@
-!> Elementary functions for real64, short and without branches: the compiler writes them in place of their calls and can take
-!> several numbers at once. The result is the same for each number of lanes. The error is below 0.52 units in the last place for exp,
-!> 0.8 for log and 0.9 for sin and cos, see test/test_fast.f90.
+!> Elementary functions for real64 and real32, short and without branches: the compiler writes them in place of their calls and can
+!> take several numbers at once. The result is the same for each number of lanes. Each error is below 1 unit in the last place, for
+!> example 0.52 for exp of real64 and 0.502 for real32, see test/test_fast.f90. The functions short_* for real32 take no numbers of
+!> 64 bits, for twice as many lanes, and have errors up to 0.91.
 !>
 !> Each function reduces its argument, takes a polynomial of tools/make_fast_series.f90 for the rest, and adds the large term last,
 !> as a sum of two reals. Arguments for which this does not hold, such as infinity, are rare and get the exact function.
 !> The compiler knows the functions rare_* and keeps all registers around their calls.
 module fortrt_fast
-  use, intrinsic :: iso_fortran_env, only: int64, real64
-  use fortrt_ieee, only: fused => ieee_fma_r8
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
+  use fortrt_ieee, only: fused => ieee_fma_r8, short_fused => ieee_fma_r4
   use fortrt_mathematics, only: exact_tan => tan_r8, exact_atan2 => atan2_r8, exact_sinh => sinh_r8, exact_cosh => cosh_r8, &
                                 exact_log10 => log10_r8, exact_asinh => asinh_r8, exact_acosh => acosh_r8, &
                                 exact_atanh => atanh_r8, exact_hypot => hypot_r8
-  use fortrt_fast_tables, only: log_table, pow_table, erf_table, atan_table, exp_table
+  use fortrt_fast_tables, only: log_table, pow_table, erf_table, atan_table, exp_table, log2_table, erfc_table
+  use fortrt_special, only: outer_erfc
   use fortrt_elementary, only: exact_exp => exp_r8, exact_log => log_r8, exact_sin => sin_r8, exact_cos => cos_r8, &
-                                exact_power => power_r8_r8
+                                exact_power => power_r8_r8, exact_short_exp => exp_r4, exact_short_log => log_r4, &
+                                exact_short_sin => sin_r4, exact_short_cos => cos_r4, exact_short_power => power_r4_r4
   implicit none
   private
   public :: power_r8_r8, rare_pow
   public :: exp_r8, log_r8, sin_r8, cos_r8, erf_r8, tan_r8, atan_r8, atan2_r8, asin_r8, acos_r8, sinh_r8, cosh_r8, tanh_r8
-  public :: log10_r8, asinh_r8, acosh_r8, atanh_r8, hypot_r8
+  public :: erfc_r8, log10_r8, asinh_r8, acosh_r8, atanh_r8, hypot_r8
   public :: rare_exp, rare_log, rare_sin, rare_cos, rare_tan, rare_atan2, rare_sinh, rare_cosh
-  public :: rare_log10, rare_asinh, rare_acosh, rare_atanh, rare_hypot
+  public :: rare_log10, rare_asinh, rare_acosh, rare_atanh, rare_hypot, rare_erfc
+  public :: exp_r4, log_r4, sin_r4, cos_r4, power_r4_r4, short_exp_r4, short_log_r4, short_sin_r4, short_cos_r4
+  public :: rare_exp_r4, rare_log_r4, rare_sin_r4, rare_cos_r4, rare_pow_r4
 
-  integer, parameter :: dp = real64
+  integer, parameter :: dp = real64, sp = real32
   ! Adding it rounds a number below 2**51 to an integer, which is then in the last bits
   real(dp), parameter :: to_integer = 6755399441055744.0_dp
   real(dp), parameter :: per_ln2 = 1.4426950408889634_dp, per_half_pi = 0.6366197723675814_dp
@@ -41,6 +46,13 @@ module fortrt_fast
   integer(int64), parameter :: fraction = shiftl(1_int64, 52) - 1
   integer(int64), parameter :: first_of_table = int(z'3FE6000000000000', int64) + shiftl(1_int64, 44)    ! see log_r8
   real(dp), parameter :: per_root_pi = 1.5335459613165881e-17_dp         ! what 2/sqrt(pi) has beyond 53 bits
+  ! The same for real32
+  real(sp), parameter :: short_to_integer = 12582912.0_sp, largest_short_angle = 1.0e5_sp
+  real(sp), parameter :: short_ln2_1 = 6.93145752e-01_sp, short_ln2_2 = 1.42860677e-06_sp      ! for log. The first one has 15 bits
+  real(sp), parameter :: short_ln2_high = 6.93147182e-01_sp, short_ln2_low = -1.90465421e-09_sp
+  real(sp), parameter :: short_half_pi_1 = 1.57079625_sp, short_half_pi_2 = 7.54979013e-08_sp, &
+                         short_half_pi_3 = -1.71512451e-15_sp
+  integer(int32), parameter :: two_thirds = int(z'3F2AAAAB', int32), short_one = int(z'3F800000', int32)
 
 contains
 
@@ -178,6 +190,37 @@ contains
     t = erf_table(2, place) + a
     y = sign(t + (((erf_table(2, place) - t) + a) + (fused(s, d, -a) + d*(s*p + per_root_pi))), x)
   end function erf_r8
+
+  ! erfc(c + d) = erfc(c) - 2/sqrt(pi) exp(-c**2) (d - c d**2 + ...) with |d| <= 2**(-8), from erfc_table, for x < 6.
+  ! For negative x it is 2 - erfc(-x)
+  pure elemental function erfc_r8(x) result(y)
+    real(dp), intent(in) :: x
+    real(dp) :: y
+    integer(int64) :: place
+    real(dp) :: a, t, c, d, b, u, s, p, square, base, side, high, low
+    a = min(abs(x), 6.0_dp)
+    t = a + 52776558133248.0_dp                      ! 1.5*2**45: rounds to a multiple of 1/128
+    place = iand(transfer(t, 0_int64), 1023_int64)
+    c = t - 52776558133248.0_dp
+    d = a - c
+    u = c*d
+    b = d*d
+    square = u*u
+    p = u*(((-1 + u*6.6666666666666663e-01_dp) + square*(-3.3333333333333331e-01_dp + u*1.3333333333333333e-01_dp)) + &
+           (square*square)*((-4.4444444444444446e-02_dp + u*1.2698412698412698e-02_dp) - square*3.1746031746031746e-03_dp)) + &
+        b*(((-3.3333333333333331e-01_dp + u*0.5_dp) + square*((-0.4_dp + u*2.2222222222222221e-01_dp) + &
+           square*(-9.5238095238095233e-02_dp + u*3.3333333333333333e-02_dp))) + &
+           b*((0.1_dp - u*1.6666666666666666e-01_dp) + (square*1.4285714285714285e-01_dp - b*2.3809523809523808e-02_dp)))
+    side = sign(1.0_dp, x)
+    base = 1 - side
+    high = base + side*erfc_table(1, place)
+    low = ((base - high) + side*erfc_table(1, place)) + side*erfc_table(2, place)
+    s = -side*erfc_table(3, place)
+    a = s*d
+    t = high + a
+    y = t + (((high - t) + a) + (low + (fused(s, d, -a) + a*p)))
+    y = rare_erfc(y, .not. x < 6, x)
+  end function erfc_r8
 
   pure elemental function sin_r8(x) result(y)
     real(dp), intent(in) :: x
@@ -576,6 +619,166 @@ contains
     z = rare_hypot(merge(y, z, is_rare), is_rare, x)
   end function hypot_r8
 
+  ! The functions for real32 that calculate with real64: in practice always the real next to the exact value
+  pure elemental function exp_r4(x) result(y)        ! x = k ln(2) + r
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    real(dp) :: t, k, r, square
+    t = fused(real(x, dp), per_ln2, to_integer)
+    k = t - to_integer
+    r = fused(-k, 0.6931471805599453_dp, real(x, dp))
+    square = r*r
+    r = (1 + r) + square*((5.0000000808069855e-01_dp + r*1.6666666790074061e-01_dp) + &
+                          square*((4.1666263136058854e-02_dp + r*8.3332805081995035e-03_dp) + &
+                                  square*(1.3946446562988130e-03_dp + r*1.9909646356375022e-04_dp)))
+    y = real(transfer(transfer(r, 0_int64) + shiftl(transfer(t, 0_int64), 52), r), sp)
+    y = rare_exp_r4(y, .not. abs(x) <= 88, x)
+  end function exp_r4
+
+  ! x = 2**k m with 2/3 <= m < 4/3, and log(m) = 2 artanh((m - 1)/(m + 1))
+  pure elemental function log_r4(x) result(y)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    integer(int64), parameter :: lowest = int(z'3FE5555555555555', int64)
+    integer(int64) :: bits
+    real(dp) :: k, m, s, z
+    bits = transfer(real(x, dp), 0_int64) + (exponent_of_1 - lowest)
+    k = transfer(ior(shiftr(bits, 52), transfer(4503599627370496.0_dp, 0_int64)), k) - 4503599627371519.0_dp
+    m = transfer(iand(bits, fraction) + lowest, m)
+    s = (m - 1)/(m + 1)
+    s = s + s
+    z = s*s
+    y = real(fused(k, 0.6931471805599453_dp, s + (s*z)*((8.3333323562870321e-02_dp + z*1.2500431625683001e-02_dp) + &
+                                                        (z*z)*(2.2255875604949948e-03_dp + z*4.7521268628385139e-04_dp))), sp)
+    y = rare_log_r4(y, .not. (x > 0 .and. x <= huge(x)), x)
+  end function log_r4
+
+  pure elemental function sin_r4(x) result(y)        ! x = k pi + r
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    y = long_wave(x, 0.0_dp)
+    y = rare_sin_r4(y, .not. abs(x) <= largest_short_angle, x)
+  end function sin_r4
+
+  pure elemental function cos_r4(x) result(y)        ! sin(x + pi/2)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    y = long_wave(x, 0.5_dp)
+    y = rare_cos_r4(y, .not. abs(x) <= largest_short_angle, x)
+  end function cos_r4
+
+  pure elemental function long_wave(x, turn) result(y)         ! sin(x + turn pi)
+    real(sp), intent(in) :: x
+    real(dp), intent(in) :: turn
+    real(sp) :: y
+    real(dp) :: t, k, r, z, w
+    t = fused(real(x, dp), 0.3183098861837907_dp, turn) + to_integer
+    k = (t - to_integer) - turn
+    r = fused(-k, 2*half_pi_low, fused(-k, 2*half_pi_high, real(x, dp)))
+    z = r*r
+    w = z*z
+    r = r*(1 - z*((1.6666666572953806e-01_dp - z*8.3333295291883689e-03_dp) + &       ! keeps the sign of -0
+                  w*((1.9840707847942082e-04_dp - z*2.7518618902791824e-06_dp) + w*2.3787235025552832e-08_dp)))
+    y = real(transfer(ieor(transfer(r, 0_int64), shiftl(transfer(t, 0_int64), 63)), r), sp)
+  end function long_wave
+
+  ! The same in real32 alone, which has twice as many lanes, with errors up to 1 unit in the last place
+  ! x = k ln(2)_high + r, which is exact, and |r| < 0.35. What the small part of ln(2) adds is at most 2**(-22). For this exp(r) is
+  ! close enough to a line
+  pure elemental function short_exp_r4(x) result(y)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    real(sp) :: t, k, r, square, p
+    t = x*1.44269504_sp + short_to_integer
+    k = t - short_to_integer
+    r = short_fused(-k, short_ln2_high, x)
+    square = r*r
+    p = (0.5_sp + r*1.666651666e-01_sp) + square*((4.166645557e-02_sp + r*8.369089104e-03_sp) + square*1.393575803e-03_sp)
+    y = 1 + (r + short_fused(square, p, k*(1.96179384e-09_sp + r*1.94274729e-09_sp)))
+    y = transfer(transfer(y, 0_int32) + shiftl(transfer(t, 0_int32), 23), y)
+    y = rare_exp_r4(y, .not. abs(x) <= 87, x)
+  end function short_exp_r4
+
+  ! x = 2**k (1 + f) with 2/3 <= 1 + f < 4/3
+  pure elemental function short_log_r4(x) result(y)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    integer(int32) :: bits
+    real(sp) :: k, f, square, fourth, large, high, low, p
+    bits = transfer(x, 0_int32) + (short_one - two_thirds)
+    k = real(shiftr(bits, 23) - 127, sp)
+    f = transfer(iand(bits, 8388607_int32) + two_thirds, f) - 1
+    square = f*f
+    large = k*short_ln2_1
+    high = large + f
+    low = (large - high) + f
+    fourth = square*square
+    p = ((3.333320618e-01_sp - f*2.499981374e-01_sp) + square*(2.001085132e-01_sp - f*1.667985320e-01_sp)) + &
+        fourth*((1.399970800e-01_sp - f*1.219217628e-01_sp) + square*(1.401109695e-01_sp - f*1.286002994e-01_sp))
+    y = high + (low + short_fused(-0.5_sp*f, f, k*short_ln2_2 + (f*square)*p))
+    y = rare_log_r4(y, .not. abs(k) <= 125, x)       ! also if x is no normal positive number
+  end function short_log_r4
+
+  pure elemental function short_sin_r4(x) result(y)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    y = rare_sin_r4(short_wave(x, 0_int32), .not. abs(x) <= largest_short_angle, x)
+  end function short_sin_r4
+
+  pure elemental function short_cos_r4(x) result(y)
+    real(sp), intent(in) :: x
+    real(sp) :: y
+    y = rare_cos_r4(short_wave(x, 1_int32), .not. abs(x) <= largest_short_angle, x)
+  end function short_cos_r4
+
+  pure elemental function short_wave(x, quarters) result(y)    ! sin(x + quarters pi/2)
+    real(sp), intent(in) :: x
+    integer(int32), intent(in) :: quarters
+    real(sp) :: y
+    real(sp) :: t, k, first, second, lost, r, rest, z, sine, cosine, one
+    integer(int32) :: number
+    t = x*0.636619747_sp + short_to_integer
+    k = t - short_to_integer
+    first = short_fused(-k, short_half_pi_1, x)      ! exact, a multiple of 2**(-23)
+    second = k*short_half_pi_2
+    lost = short_fused(k, short_half_pi_2, -second)
+    r = first - second
+    rest = short_fused(k, short_half_pi_3, lost - ((first - r) - second))          ! near a zero r has few correct bits
+    z = r*r
+    sine = r - (rest + (r*z)*(1.666664630e-01_sp - z*(8.331789635e-03_sp - z*1.947612036e-04_sp)))     ! keeps the sign of -0
+    one = short_fused(-0.5_sp, z, 1.0_sp)
+    cosine = one + (short_fused(-0.5_sp, z, 1 - one) + &
+                    ((z*z)*(4.166664556e-02_sp + z*(-1.388731296e-03_sp + z*2.443297126e-05_sp)) + r*rest))
+    number = transfer(t, 0_int32) + quarters
+    y = merge(cosine, sine, iand(number, 1_int32) /= 0)
+    y = transfer(ieor(transfer(y, 0_int32), shiftl(iand(number, 2_int32), 30)), y)
+  end function short_wave
+
+  ! 2**(y log2(x)), with 128 parts for both functions
+  pure elemental function power_r4_r4(x, y) result(z)
+    real(sp), intent(in) :: x, y
+    real(sp) :: z
+    integer(int64) :: bits, place
+    real(dp) :: k, r, square, e, t
+    logical :: is_rare
+    bits = transfer(real(x, dp), 0_int64) + (exponent_of_1 - first_of_table)
+    k = transfer(ior(shiftr(bits, 52), transfer(4503599627370496.0_dp, 0_int64)), k) - 4503599627371519.0_dp
+    place = iand(shiftr(bits, 45), 127_int64)
+    r = fused(transfer(iand(bits, fraction) + first_of_table, r), log2_table(1, place), -1.0_dp)
+    square = r*r
+    e = (fused(k, 128.0_dp, log2_table(2, place)) + r*1.8466496522856278e+02_dp) + &
+        square*((-9.2332482612539877e+01_dp + r*6.1556230863271125e+01_dp) - square*4.6167276686209185e+01_dp)
+    e = e*y
+    t = e + to_integer
+    r = e - (t - to_integer)
+    bits = transfer(t, 0_int64)
+    place = iand(bits, 127_int64)
+    k = transfer(transfer(exp_table(2, place), 0_int64) + shiftl(bits, 45), k)
+    z = real(k*(1 + r*(5.4152156564278593e-03_dp + r*1.4662266866431354e-05_dp)), sp)
+    is_rare = .not. (abs(real(e, sp)) <= 16128 .and. x >= tiny(x) .and. x <= huge(x))  ! 2**126
+    z = rare_pow_r4(merge(y, z, is_rare), is_rare, x)
+  end function power_r4_r4
+
   pure elemental function rare_exp(y, is_rare, x) result(z)
     real(dp), intent(in) :: y, x
     logical, intent(in) :: is_rare
@@ -687,5 +890,53 @@ contains
     z = y
     if (is_rare) z = exact_hypot(x, y)
   end function rare_hypot
+
+  pure elemental function rare_erfc(y, is_rare, x) result(z)
+    real(dp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(dp) :: z
+    z = y
+    if (is_rare) z = outer_erfc(x)
+  end function rare_erfc
+
+  pure elemental function rare_exp_r4(y, is_rare, x) result(z)
+    real(sp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(sp) :: z
+    z = y
+    if (is_rare) z = exact_short_exp(x)
+  end function rare_exp_r4
+
+  pure elemental function rare_log_r4(y, is_rare, x) result(z)
+    real(sp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(sp) :: z
+    z = y
+    if (is_rare) z = exact_short_log(x)
+  end function rare_log_r4
+
+  pure elemental function rare_sin_r4(y, is_rare, x) result(z)
+    real(sp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(sp) :: z
+    z = y
+    if (is_rare) z = exact_short_sin(x)
+  end function rare_sin_r4
+
+  pure elemental function rare_cos_r4(y, is_rare, x) result(z)
+    real(sp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(sp) :: z
+    z = y
+    if (is_rare) z = exact_short_cos(x)
+  end function rare_cos_r4
+
+  pure elemental function rare_pow_r4(y, is_rare, x) result(z)  ! y is the second argument if it is rare
+    real(sp), intent(in) :: y, x
+    logical, intent(in) :: is_rare
+    real(sp) :: z
+    z = y
+    if (is_rare) z = exact_short_power(x, y)
+  end function rare_pow_r4
 
 end module fortrt_fast

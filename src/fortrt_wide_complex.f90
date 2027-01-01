@@ -2,15 +2,15 @@
 !> functions behind the line of dashes from fortrt_complex.f90.
 module fortrt_wide_complex
   use, intrinsic :: iso_fortran_env, only: int64
-  use fortrt_wide_functions, only: exp_r16, log_r16, log_plus_1, sin_r16, cos_r16, atan2_r16, sinh_r16, cosh_r16, tan_r16, &
-                                   tanh_r16, hypot_r16, asinh_r16, asin_r16, acos_r16, acosh_r16, exponent_r16, scale_r16
+  use fortrt_wide_functions, only: exp_r16, log_r16, log_plus_1, sin_r16, cos_r16, atan2_r16, sinh_r16, cosh_r16, &
+                                   hypot_r16, asinh_r16, asin_r16, acos_r16, acosh_r16, exponent_r16, scale_r16
   implicit none
   private
   public :: abs_c16, exp_c16, log_c16, sqrt_c16, sin_c16, cos_c16, tan_c16, sinh_c16, cosh_c16, tanh_c16, asin_c16, &
             acos_c16, atan_c16, asinh_c16, acosh_c16, atanh_c16, power_c16_i8, power_c16_c16, quotient_c16
   integer, parameter :: r16 = 16
   real(r16), parameter :: half_pi = 1.570796326794896619231321691639751442099_r16
-  real(r16), parameter :: exp_limit = 11000, tanh_limit = 45, tan_limit = 1.0e17_r16      ! where other formulas hold
+  real(r16), parameter :: exp_limit = 11000, tanh_limit = 45         ! where other formulas hold
   real(r16), parameter :: large = 1.0e2400_r16, small = 1.0e-2400_r16                     ! their squares are normal numbers
 
 contains
@@ -31,6 +31,13 @@ contains
     real(r16) :: y
     y = log_plus_1(x)
   end function log_of_one_plus
+
+  pure elemental subroutine find_sinh_cosh(x, s, c)
+    real(r16), intent(in) :: x
+    real(r16), intent(out) :: s, c
+    s = sinh_r16(x)
+    c = cosh_r16(x)
+  end subroutine find_sinh_cosh
 
   pure elemental function one_less_squares(x, y) result(r)       ! 1 - x**2 - y**2
     real(r16), intent(in) :: x, y
@@ -146,12 +153,10 @@ contains
       w = whole(sign(1.0_r16, real(z)), 4*sin_r16(aimag(z))*cos_r16(aimag(z))*s*s)
       return
     end if
-    t = tan_r16(aimag(z))
-    s = sinh_r16(real(z))
-    c = cosh_r16(real(z))
-    below = 1 + (t*tanh_r16(real(z)))**2
-    w = whole((1 + t*t)*(s/c)/below, t/(c*c)/below)
-    if (abs(t) > tan_limit) w = whole(c/s, 1/(t*s*s))
+    call find_sinh_cosh(real(z), s, c)
+    t = cos_r16(aimag(z))
+    below = s*s + t*t
+    w = whole(s*c/below, sin_r16(aimag(z))*t/below)
   end function tanh_c16
 
   pure elemental function tan_c16(z) result(w)        ! -i tanh(i z)

@@ -6,11 +6,11 @@ program make_fast_tables
   integer, parameter :: dp = real64, qp = real128
   integer(int64), parameter :: first_bits = int(z'3FE6000000000000', int64) + shiftl(1_int64, 44)
   real(dp), parameter :: step = 2.0_dp**(-42)        ! of the logarithms, so that they can be added to k ln(2) without an error
-  integer, parameter :: log_places = 128, erf_places = 512, exp_places = 128
+  integer, parameter :: log_places = 128, erf_places = 512, exp_places = 128, erfc_places = 1024
   integer, parameter :: atan_places = 82
   real(dp) :: arcs(4, 0:atan_places - 1), powers(4, 0:log_places - 1)
   real(dp) :: logs(2, 0:log_places - 1), errors(3, 0:erf_places - 1)
-  real(dp) :: exponentials(2, 0:exp_places - 1)
+  real(dp) :: exponentials(2, 0:exp_places - 1), shorts(2, 0:log_places - 1), rests(3, 0:erfc_places - 1)
   integer :: i
   do i = 0, exp_places - 1
     call find_exp(i, exponentials(:, i))
@@ -18,9 +18,15 @@ program make_fast_tables
   do i = 0, log_places - 1
     call find_log(i, logs(:, i))
     call find_power(i, powers(:, i))
+    call find_short(i, shorts(:, i))
   end do
   do i = 0, erf_places - 1                        ! only 381 are used. The others stand there for the bits of a NaN
     call find_erf(i/64.0_dp, errors(:, i))
+  end do
+  do i = 0, erfc_places - 1                          ! in two parts, and minus the slope. 769 are used, see above
+    rests(1, i) = real(erfc(i/128.0_qp), dp)
+    rests(2, i) = real(erfc(i/128.0_qp) - rests(1, i), dp)
+    rests(3, i) = real(2/sqrt(acos(-1.0_qp))*exp(-(i/128.0_qp)**2), dp)
   end do
   do i = 0, atan_places - 1
     call find_atan(i, arcs(:, i))
@@ -31,13 +37,15 @@ program make_fast_tables
   print '(a)', '  implicit none'
   print '(a)', '  private'
   print '(a)', '  public :: log_places, log_table, erf_places, erf_table, atan_places, atan_table, pow_places, &'
-  print '(a)', '            pow_table, exp_places, exp_table'
+  print '(a)', '            pow_table, exp_places, exp_table, log2_places, log2_table, erfc_places, erfc_table'
   print '(a)', ''
   call show('log', 2, log_places, reshape(logs, [size(logs)]))
   call show('erf', 3, erf_places, reshape(errors, [size(errors)]))
   call show('atan', 4, atan_places, reshape(arcs, [size(arcs)]))
   call show('pow', 4, log_places, reshape(powers, [size(powers)]))
   call show('exp', 2, exp_places, reshape(exponentials, [size(exponentials)]))
+  call show('log2', 2, log_places, reshape(shorts, [size(shorts)]))
+  call show('erfc', 3, erfc_places, reshape(rests, [size(rests)]))
   print '(a)', 'end module fortrt_fast_tables'
 
 contains
@@ -85,6 +93,19 @@ contains
     end do
     error stop 'no place for log'
   end subroutine find_log
+
+  ! 1/c and 128 log2(c) for the middle c of the same parts
+  subroutine find_short(i, entry)
+    integer, intent(in) :: i
+    real(dp), intent(out) :: entry(2)
+    real(dp) :: first, last
+    first = transfer(first_bits + i*shiftl(1_int64, 45), first)
+    last = transfer(first_bits + (i + 1)*shiftl(1_int64, 45), last)
+    entry = [1.0_dp, 0.0_dp]
+    if (first < 1 .and. last > 1) return
+    entry(1) = real(2/(real(first, qp) + last), dp)
+    entry(2) = real(-128*log(real(entry(1), qp))/log(2.0_qp), dp)
+  end subroutine find_short
 
   ! c, 1/c, and log(c) as a multiple of the step and the rest, for the same parts
   subroutine find_power(i, entry)

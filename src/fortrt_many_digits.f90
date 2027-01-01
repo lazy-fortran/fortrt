@@ -9,7 +9,7 @@ module fortrt_many_digits
   use fortrt_constants, only: half_pi, ln2, two_over_pi
   implicit none
   private
-  public :: exact_exp, exact_log, exact_sin, exact_cos, exact_power
+  public :: exact_exp, exact_log, exact_sin, exact_cos, exact_power, exact_angle
   public :: exp_series, sin_cos_series, log_digits, round_digits, set_digits    ! for the tables
 
   integer(int64), parameter :: base = 2_int64**28
@@ -436,6 +436,30 @@ contains
     end if
     call multiply(f, half_pi(0:n), r, n)
   end subroutine reduce
+
+  !> x = quadrant pi/2 + high + low for finite x > 0, without the whole turns. abs(high + low) <= pi/4
+  pure subroutine exact_angle(x, quadrant, high, low)
+    real(real64), intent(in) :: x
+    integer, intent(out) :: quadrant
+    real(real64), intent(out) :: high, low
+    integer(int64) :: r(0:long), first(0:long), rest(0:long)
+    logical :: is_below, is_sure
+    call reduce(x, quadrant, r, is_below, long)
+    call round_digits(r, 0, 53, lowest_of(53), high, is_sure, long)
+    call set_digits(high, first, long)
+    if (is_less(r, first, long)) then
+      call subtract(first, r, rest, long)
+      call round_digits(rest, 0, 53, lowest_of(53), low, is_sure, long)
+      low = -low
+    else
+      call subtract(r, first, rest, long)
+      call round_digits(rest, 0, 53, lowest_of(53), low, is_sure, long)
+    end if
+    if (is_below) then
+      high = -high
+      low = -low
+    end if
+  end subroutine exact_angle
 
   !> sin(|x| + turn pi/2)
   pure subroutine sin_of(x, turn, digits, y, is_sure, n)

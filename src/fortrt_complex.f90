@@ -3,9 +3,9 @@
 module fortrt_complex
   use, intrinsic :: iso_fortran_env, only: int64, real32, real64
   use fortrt_elementary, only: exp_r8, log_r8, sin_r8, cos_r8
-  use fortrt_mathematics, only: atan2_r8, sinh_r8, cosh_r8, tan_r8, tanh_r8, hypot_r8, asinh_r8, asin_r8, acos_r8, acosh_r8
+  use fortrt_mathematics, only: atan2_r8, sinh_r8, cosh_r8, hypot_r8, asinh_r8, asin_r8, acos_r8, acosh_r8
   use fortrt_model, only: exponent_r8, scale_r8
-  use fortrt_pairs, only: pair, operator(+), exact_sum, exact_product, log_pair, value
+  use fortrt_pairs, only: pair, operator(+), exact_sum, exact_product, value
   use fortrt_wide_complex, only: power_c16_c16
   implicit none
   private
@@ -15,7 +15,7 @@ module fortrt_complex
 
   integer, parameter :: r16 = 16
   real(real64), parameter :: half_pi = 1.5707963267948966_real64
-  real(real64), parameter :: exp_limit = 700, tanh_limit = 22, tan_limit = 1.0e8_real64   ! where other formulas hold
+  real(real64), parameter :: exp_limit = 700, tanh_limit = 22         ! where other formulas hold
   real(real64), parameter :: large = 1.0e140_real64, small = 1.0e-140_real64              ! their squares are normal numbers
 
 contains
@@ -23,9 +23,15 @@ contains
   pure elemental function log_of_size(x, y) result(r)            ! also near abs(z) = 1, where the logarithm is nearly 0
     real(real64), intent(in) :: x, y
     real(real64) :: r
+    type(pair) :: a, b, c
+    real(real64) :: high
     r = hypot_r8(x, y)
-    if (r > 0.5_real64 .and. r < 2) then
-      r = 0.5_real64*value(log_pair(exact_product(x, x) + exact_product(y, y)))
+    if (r > 0.5_real64 .and. r < 2) then             ! from x**2 + y**2 - 1 with all digits
+      a = exact_product(max(abs(x), abs(y)), max(abs(x), abs(y)))
+      b = exact_product(min(abs(x), abs(y)), min(abs(x), abs(y)))
+      c = exact_sum(a%high - 1, b%high)
+      high = a%high - ((a%high - 1) + 1)             ! 0 above 1/2, otherwise below the last digit of the result
+      r = 0.5_real64*log_of_sum(c%high, c%low + ((a%low + b%low) + high))
     else
       r = log_r8(r)
     end if
@@ -35,8 +41,44 @@ contains
     real(real64), intent(in) :: x
     real(real64) :: y
     y = x
-    if (x > 1.0e-17_real64 .and. x <= huge(x)) y = value(log_pair(exact_sum(1.0_real64, x)))
+    if (x > 1.0e-17_real64 .and. x <= huge(x)) y = log_of_sum(x, 0.0_real64)
   end function log_of_one_plus
+
+  ! log(1 + x + x_low). Near 1 it is 2 (z + z**3/3 + z**5/5 + ...), z = x/(2 + x), and the rounding error of z comes back
+  pure elemental function log_of_sum(x, x_low) result(y)
+    real(real64), intent(in) :: x, x_low
+    real(real64) :: y
+    type(pair) :: m, p
+    real(real64) :: z, w
+    if (abs(x) < 0.0625_real64) then
+      m = exact_sum(2.0_real64, x)
+      z = x/m%high
+      p = exact_product(z, m%high)
+      w = (((x - p%high) - p%low) + (x_low - z*(m%low + x_low)))/m%high
+      y = z*z
+      y = 2*z + 2*(w + z*y*((0.3333333333333333_real64 + y*0.2_real64) + (y*y)*((0.14285714285714285_real64 + &
+          y*0.1111111111111111_real64) + (y*y)*(0.09090909090909091_real64 + y*0.07692307692307693_real64))))
+    else
+      m = exact_sum(1.0_real64, x)
+      y = log_r8(m%high) + (m%low + x_low)/m%high
+    end if
+  end function log_of_sum
+
+  pure elemental subroutine find_sinh_cosh(x, s, c)  ! abs(x) < 700, with one exponential function for both
+    real(real64), intent(in) :: x
+    real(real64), intent(out) :: s, c
+    real(real64) :: e, w
+    if (abs(x) < 0.35_real64) then
+      w = x*x
+      s = x + x*w*((0.16666666666666666_real64 + w*0.008333333333333333_real64) + (w*w)*((0.0001984126984126984_real64 + &
+          w*2.7557319223985893e-06_real64) + (w*w)*(2.505210838544172e-08_real64 + w*1.6059043836821613e-10_real64)))
+      c = sqrt(1 + s*s)
+    else
+      e = exp_r8(abs(x))
+      c = 0.5_real64*(e + 1/e)
+      s = sign(0.5_real64*(e - 1/e), x)
+    end if
+  end subroutine find_sinh_cosh
 
   pure elemental function one_less_squares(x, y) result(r)       ! 1 - x**2 - y**2
     real(real64), intent(in) :: x, y
@@ -175,12 +217,10 @@ contains
       w = whole(sign(1.0_real64, real(z)), 4*sin_r8(aimag(z))*cos_r8(aimag(z))*s*s)
       return
     end if
-    t = tan_r8(aimag(z))
-    s = sinh_r8(real(z))
-    c = cosh_r8(real(z))
-    below = 1 + (t*tanh_r8(real(z)))**2
-    w = whole((1 + t*t)*(s/c)/below, t/(c*c)/below)
-    if (abs(t) > tan_limit) w = whole(c/s, 1/(t*s*s))
+    call find_sinh_cosh(real(z), s, c)
+    t = cos_r8(aimag(z))
+    below = s*s + t*t
+    w = whole(s*c/below, sin_r8(aimag(z))*t/below)
   end function tanh_c8
 
   pure elemental function tan_c8(z) result(w)        ! -i tanh(i z)

@@ -42,3 +42,8 @@ main = "make_fast_series.f90"
 name = "make_fast_tables"
 source-dir = "tools"
 main = "make_fast_tables.f90"
+
+[[executable]]
+name = "make_piece_tables"
+source-dir = "tools"
+main = "make_piece_tables.f90"
