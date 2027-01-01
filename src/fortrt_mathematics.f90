@@ -12,6 +12,7 @@ module fortrt_mathematics
   public :: tan_r8, asin_r8, acos_r8, atan_r8, atan2_r8, sinh_r8, cosh_r8, tanh_r8, asinh_r8, acosh_r8, atanh_r8
   public :: sind_r8, cosd_r8, tand_r8, asind_r8, acosd_r8, atand_r8, atan2d_r8
   public :: sinpi_r8, cospi_r8, tanpi_r8, asinpi_r8, acospi_r8, atanpi_r8, atan2pi_r8
+  public :: atan2_pair
   public :: log10_r8, hypot_r8, gamma_r8, log_gamma_r8, erf_r8, erfc_r8, erfc_scaled_r8
   public :: bessel_j0_r8, bessel_j1_r8, bessel_y0_r8, bessel_y1_r8, bessel_jn_i8, bessel_yn_i8
 

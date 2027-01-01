@@ -2,6 +2,7 @@ program test_complex
     !! Complex functions against sums in real numbers of 16 bytes: the error is measured in units of the larger part.
     use, intrinsic :: iso_fortran_env, only: int64, real64, real128
     use fortrt_complex
+    use fortrt_wide_complex, only: power_c16_c16
     implicit none
     integer, parameter :: r = real64, q = real128, functions = 17
     character(8), parameter :: names(functions) = [character(8) :: 'exp', 'log', 'sqrt', 'sin', 'cos', 'tan', 'sinh', 'cosh', &
@@ -30,6 +31,7 @@ program test_complex
         if (worst(f) > 8) is_wrong = .true.
     end do
     call check_edges()
+    call check_powers()
     if (is_wrong) error stop 'a complex function is wrong'
 
 contains
@@ -84,6 +86,37 @@ contains
         call expect(sqrt_c8(cmplx(1.0e308_r, 1.0e308_r, r)), cmplx(sqrt(cmplx(1.0e308_r, 1.0e308_r, q)), kind=r), &
                     'sqrt of a large number')
     end subroutine check_edges
+
+    subroutine check_powers()   !! z**p rounded from 33 digits: real, whole, half and complex exponents, z near 1 and the axes
+        complex(r) :: p, w
+        complex(q) :: t
+        integer :: k, different
+        different = 0
+        do i = 1, 20000
+            call random_number(a)
+            x = sign(10.0_r**(a(1)*8 - 4), a(3) - 0.5_r)
+            y = sign(10.0_r**(a(2)*8 - 4), a(4) - 0.5_r)
+            call random_number(a)
+            p = cmplx(20*a(1) - 10, 20*a(2) - 10, r)
+            k = mod(i, 8)
+            if (k < 4) p = real(p)
+            if (k == 1) p = anint(real(p))
+            if (k == 2) p = anint(real(p)) + 0.5_r
+            if (k == 3) x = 1 + x*1.0e-9_r
+            if (k == 5) y = y*1.0e-12_r
+            if (k == 6) x = 0
+            if (k == 7) y = 0
+            z = cmplx(x, y, r)
+            w = power_c8_c8(z, p)
+            t = power_c16_c16(cmplx(z, kind=q), cmplx(p, kind=q))
+            if (all(transfer(w, [0_int64]) == transfer(cmplx(t, kind=r), [0_int64]))) cycle
+            different = different + 1
+            if (different < 4) print '(a, 8es25.16)', 'power: ', z, p, w, cmplx(t, kind=r)
+        end do
+        if (different == 0) return
+        print *, 'wrong: last bits of powers, ', different
+        is_wrong = .true.
+    end subroutine check_powers
 
     subroutine expect(w, t, name)
         complex(r), intent(in) :: w, t
