@@ -1,19 +1,21 @@
 !> The short functions against those of the compiler with 113 bits. The limits are in units in the last place.
 program test_fast
-  use, intrinsic :: iso_fortran_env, only: real64
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_signbit, ieee_value, ieee_positive_inf, ieee_quiet_nan
   use fortrt_fast, only: exp_r8, log_r8, sin_r8, cos_r8, erf_r8, tan_r8, atan_r8, atan2_r8, asin_r8, acos_r8, sinh_r8, cosh_r8, &
-                         tanh_r8, log10_r8, asinh_r8, acosh_r8, atanh_r8, hypot_r8, power_r8_r8
+                         tanh_r8, log10_r8, asinh_r8, acosh_r8, atanh_r8, hypot_r8, power_r8_r8, erfc_r8, &
+                         exp_r4, log_r4, sin_r4, cos_r4, power_r4_r4, short_exp_r4, short_log_r4, short_sin_r4, short_cos_r4
   implicit none
   integer, parameter :: dp = real64, qp = 16, draws = 100000
   integer, parameter :: f_exp = 1, f_log = 2, f_sin = 3, f_cos = 4, f_erf = 5, f_tan = 6, f_atan = 7, f_asin = 8, f_acos = 9, &
                         f_sinh = 10, f_cosh = 11, f_tanh = 12, f_log10 = 13, f_asinh = 14, f_acosh = 15, f_atanh = 16, &
-                        f_atan2 = 17, f_hypot = 18, f_pow = 19
-  character(len=5), parameter :: names(19) = ['exp  ', 'log  ', 'sin  ', 'cos  ', 'erf  ', 'tan  ', 'atan ', 'asin ', 'acos ', &
-                                              'sinh ', 'cosh ', 'tanh ', 'log10', 'asinh', 'acosh', 'atanh', 'atan2', 'hypot', 'pow  ']
-  real(dp), parameter :: limits(19) = [0.52_dp, 0.9_dp, 0.9_dp, 0.9_dp, 0.6_dp, 0.95_dp, 0.7_dp, 0.7_dp, 0.7_dp, 0.9_dp, 0.75_dp, &
-                                       0.9_dp, 0.95_dp, 0.9_dp, 0.8_dp, 0.8_dp, 0.6_dp, 1.0_dp, 0.7_dp]
-  integer :: wrong = 0
+                        f_erfc = 17, f_atan2 = 18, f_hypot = 19, f_pow = 20
+  character(len=5), parameter :: names(20) = ['exp  ', 'log  ', 'sin  ', 'cos  ', 'erf  ', 'tan  ', 'atan ', 'asin ', 'acos ', &
+                                              'sinh ', 'cosh ', 'tanh ', 'log10', 'asinh', 'acosh', 'atanh', 'erfc ', 'atan2', 'hypot', 'pow  ']
+  real(dp), parameter :: limits(20) = [0.52_dp, 0.9_dp, 0.9_dp, 0.9_dp, 0.6_dp, 0.95_dp, 0.7_dp, 0.7_dp, 0.7_dp, 0.9_dp, 0.75_dp, &
+                                       0.9_dp, 0.95_dp, 0.9_dp, 0.8_dp, 0.8_dp, 0.6_dp, 0.6_dp, 1.0_dp, 0.7_dp]
+  real(dp), parameter :: short_limits(9) = [0.502_dp, 0.502_dp, 0.502_dp, 0.502_dp, 0.54_dp, 0.92_dp, 0.8_dp, 0.85_dp, 0.85_dp]
+  integer :: wrong = 0, far_short(9) = 0
 
   call random_init(repeatable=.true., image_distinct=.true.)
   call check(f_exp, -708.0_dp, 708.0_dp)
@@ -56,12 +58,16 @@ program test_fast
   call check(f_acosh, 1.0_dp, 1.0e10_dp)
   call check(f_atanh, -1.0_dp, 1.0_dp)
   call check(f_atanh, -1.0e-3_dp, 1.0e-3_dp)
+  call check(f_erfc, -6.5_dp, 1.0_dp)
+  call check(f_erfc, 1.0_dp, 6.0_dp)
+  call check(f_erfc, 6.0_dp, 26.5_dp)
   call check(f_atan2, -1.0_dp, 1.0_dp)
   call check(f_hypot, -1.0_dp, 1.0_dp)
   call check(f_pow, 0.0_dp, 30.0_dp)
   call check(f_pow, 0.99_dp, 1.01_dp, 60000.0_dp)
   call check(f_pow, 1.0e-300_dp, 1.0e300_dp, 1.0_dp)
   call check_rare()
+  call check_short()
   if (wrong > 0) error stop 'fast functions: too far from those with 113 bits'
   print *, 'fast functions: ok'
 
@@ -89,6 +95,59 @@ contains
     end do
     wrong = wrong + far
   end subroutine check
+
+  ! Those for real32: each 997th of all reals, and powers that are no special cases, against real64
+  subroutine check_short()
+    integer(int64) :: i
+    integer :: k
+    real(real32) :: x, y
+    real(dp) :: exact
+    character(len=3), parameter :: shorts(9) = ['exp', 'log', 'sin', 'cos', 'pow', 'exp', 'log', 'sin', 'cos']
+    do i = -2_int64**31, 2_int64**31 - 1, 997
+      x = transfer(int(i, int32), x)
+      if (abs(x) < 86) then
+        call count_far(1, exp_r4(x), exp(real(x, dp)))
+        call count_far(6, short_exp_r4(x), exp(real(x, dp)))
+      end if
+      if (x > 0 .and. x <= huge(x)) then
+        call count_far(2, log_r4(x), log(real(x, dp)))
+        call count_far(7, short_log_r4(x), log(real(x, dp)))
+      end if
+      if (abs(x) <= 2.0e5_real32) then
+        call count_far(3, sin_r4(x), sin(real(x, dp)))
+        call count_far(4, cos_r4(x), cos(real(x, dp)))
+        call count_far(8, short_sin_r4(x), sin(real(x, dp)))
+        call count_far(9, short_cos_r4(x), cos(real(x, dp)))
+      end if
+      if (.not. (x > 0 .and. x <= huge(x))) cycle
+      y = 80*sin(real(i, real32))/max(abs(log(x)), 1.0e-6_real32)
+      exact = real(x, dp)**y
+      call count_far(5, power_r4_r4(x, y), exact)
+    end do
+    do k = 1, 9
+      if (far_short(k) > 0) print *, 'real32 ', shorts(k), far_short(k)
+      wrong = wrong + far_short(k)
+    end do
+    if (power_r4_r4(-2.0_real32, 3.0_real32) /= -8) wrong = wrong + 1
+    if (power_r4_r4(2.0_real32, -140.0_real32) /= 2.0_real32**(-140)) wrong = wrong + 1
+    if (power_r4_r4(10.0_real32, 50.0_real32) <= huge(x)) wrong = wrong + 1
+    if (.not. ieee_is_nan(power_r4_r4(-2.0_real32, 0.5_real32))) wrong = wrong + 1
+    if (.not. ieee_is_nan(exp_r4(ieee_value(x, ieee_quiet_nan)))) wrong = wrong + 1
+    if (.not. ieee_signbit(sin_r4(-0.0_real32)) .or. ieee_signbit(sin_r4(0.0_real32))) wrong = wrong + 1
+    if (.not. ieee_signbit(short_sin_r4(-0.0_real32)) .or. ieee_signbit(short_sin_r4(0.0_real32))) wrong = wrong + 1
+    if (exp_r4(-200.0_real32) /= 0 .or. exp_r4(89.0_real32) <= huge(x)) wrong = wrong + 1
+    if (.not. ieee_is_nan(log_r4(-1.0_real32)) .or. log_r4(0.0_real32) >= -huge(x)) wrong = wrong + 1
+  end subroutine check_short
+
+  subroutine count_far(f, y, exact)
+    integer, intent(in) :: f
+    real(real32), intent(in) :: y
+    real(dp), intent(in) :: exact
+    real(real32) :: unit
+    unit = spacing(real(exact, real32))
+    if (abs(exact) < tiny(unit)) unit = 2.0_real32**(-149)
+    if (abs(y - exact) > short_limits(f)*unit) far_short(f) = far_short(f) + 1
+  end subroutine count_far
 
   subroutine evaluate(f, x, other, y, exact)
     integer, intent(in) :: f
@@ -141,6 +200,9 @@ contains
     case (f_atanh)
       y = atanh_r8(x)
       exact = atanh(real(x, qp))
+    case (f_erfc)
+      y = erfc_r8(x)
+      exact = erfc(real(x, qp))
     case (f_atan2)
       y = atan2_r8(x, other)
       exact = atan2(real(x, qp), real(other, qp))

@@ -6,6 +6,7 @@ module fortrt_mathematics
   use fortrt_pairs, only: pair, operator(+), operator(-), operator(*), operator(/), exact_sum, exact_product, root, exp_pair, &
                           log_pair, sin_pair, cos_pair, atan_pair, value, times_power, ln2, pi_half
   use fortrt_elementary, only: sin_r8, cos_r8, exp_r8, log_r8
+  use fortrt_many_digits, only: exact_angle
   implicit none
   private
   public :: tan_r8, asin_r8, acos_r8, atan_r8, atan2_r8, sinh_r8, cosh_r8, tanh_r8, asinh_r8, acosh_r8, atanh_r8
@@ -138,11 +139,17 @@ contains
 
   ! ------ Angles
 
-  !> x = k pi/2 + r with abs(r) <= pi/4, for abs(x) < 10**6
+  !> x = k pi/2 + r with abs(r) <= pi/4. For large x, k lacks whole turns
   pure subroutine reduce(x, k, r)
     real(real64), intent(in) :: x
     integer, intent(out) :: k
     type(pair), intent(out) :: r
+    if (abs(x) >= 1.0e6_real64) then
+      call exact_angle(abs(x), k, r%high, r%low)
+      if (x < 0) k = -k
+      if (x < 0) r = -r
+      return
+    end if
     k = nint(x/pi_half%high)
     r = exact_product(-real(k, real64), pi_half%high)
     r = (r + x) - exact_product(real(k, real64), pi_half%low)
@@ -178,12 +185,10 @@ contains
       y = not_a_number(x)
     else if (abs(x) < tiny_argument) then
       y = x + x**3/3
-    else if (abs(x) < 1.0e6_real64) then
+    else
       call reduce(x, k, r)
       call turned(k, r, s, c)
       y = value(s/c)
-    else
-      y = sin_r8(x)/cos_r8(x)
     end if
   end function tan_r8
 
@@ -702,8 +707,8 @@ contains
     else
       call turn_halves(x, s, c)
       if (s%high < 0) s = -s
-      call move_up(1 - x, z, below)
-      y = value(log_pair(pi/s) - (stirling(z) - log_pair(below)))
+      call move_up(-x, z, below)
+      y = value(log_pair(pi/(s*(-x))) - (stirling(z) - log_pair(below)))
     end if
   end function log_gamma_r8
 
@@ -873,7 +878,7 @@ contains
     q = zero
     term = one
     do k = 1, merge(60, 0, x < 1.0e40_real64)
-      s = (term*real(4*n*n - (2*k - 1)**2, real64))/(8*k*x)
+      s = (term*real(4*n*n - (2*k - 1)**2, real64))/exact_product(real(8*k, real64), x)
       if (abs(s%high) > abs(term%high)) exit
       term = s
       select case (iand(k, 3))
@@ -888,13 +893,8 @@ contains
       end select
       if (abs(term%high) < 1.0e-33_real64) exit
     end do
-    if (x < 1.0e6_real64) then
-      call reduce(x, quarter, r)
-      call turned(quarter, r, s, c)
-    else
-      s = pair(sin_r8(x), 0.0_real64)
-      c = pair(cos_r8(x), 0.0_real64)
-    end if
+    call reduce(x, quarter, r)
+    call turned(quarter, r, s, c)
     u = c + s                                        ! sqrt(2) times cosine and sine of x - pi/4
     v = s - c
     if (n == 1) then
@@ -1009,7 +1009,7 @@ contains
     real(real64), intent(in) :: x
     real(real64) :: y
     type(pair) :: before, now, after, ignored
-    integer :: order, k
+    integer :: order, k, parts
     if (x <= 0) then
       y = -1/abs(x)
       if (x < 0) y = not_a_number(x)
@@ -1021,15 +1021,26 @@ contains
     order = int(abs(n))
     call both_values(0, x, ignored, before)
     now = before
+    parts = 0
     if (order > 0) call both_values(1, x, ignored, now)
+    if (order > 0 .and. x < 1.0e-300_real64) now = -pair(2*per_pi%high/x, 0.0_real64)        ! the series would overflow
     do k = 1, order - 1
       after = now*(2.0_real64*k)/x - before
       before = now
       now = after
       if (.not. is_finite(now%high)) exit
+      if (abs(now%high) > 1.0e250_real64) then       ! products of larger numbers have no exact rounding error
+        now = now*2.0_real64**(-700)
+        before = before*2.0_real64**(-700)
+        parts = parts + 1
+        if (parts > 2) exit
+      end if
     end do
     y = now%high
     if (is_finite(y)) y = value(now)
+    do k = 1, parts
+      y = y*2.0_real64**700
+    end do
     if (n < 0 .and. btest(order, 0)) y = -y
   end function bessel_yn_i8
 
