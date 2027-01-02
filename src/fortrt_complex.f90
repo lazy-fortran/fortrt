@@ -431,19 +431,28 @@ contains
     end if
   end function far_quotient
 
-  pure elemental function plain_quotient(a, b) result(w)         ! as gfortran: through the ratio of the parts of b
+  ! As gfortran: through the ratio of the parts of b. One pair of divisions for both cases keeps it short, so that it is
+  ! inlined: results that the next quotient needs must not go through memory
+  pure elemental function plain_quotient(a, b) result(w)
     complex(real64), intent(in) :: a, b
     complex(real64) :: w
-    real(real64) :: ratio, divisor
-    if (abs(real(b)) < abs(aimag(b))) then
-      ratio = real(b)/aimag(b)
-      divisor = real(b)*ratio + aimag(b)
-      w = whole((real(a)*ratio + aimag(a))/divisor, (aimag(a)*ratio - real(a))/divisor)
+    real(real64) :: ratio, divisor, x, y, p, q, r, s
+    p = real(a)
+    q = aimag(a)
+    r = real(b)
+    s = aimag(b)
+    if (abs(r) < abs(s)) then
+      ratio = r/s
+      divisor = r*ratio + s
+      x = p*ratio + q
+      y = q*ratio - p
     else
-      ratio = aimag(b)/real(b)
-      divisor = aimag(b)*ratio + real(b)
-      w = whole((aimag(a)*ratio + real(a))/divisor, (aimag(a) - real(a)*ratio)/divisor)
+      ratio = s/r
+      divisor = s*ratio + r
+      x = q*ratio + p
+      y = q - p*ratio
     end if
+    w = whole(x/divisor, y/divisor)
   end function plain_quotient
 
   pure elemental function power_c8_i8(z, n) result(w)
