@@ -37,6 +37,7 @@ Fortran programs          C programs translated by ffc
 | [fortrt_intrinsics](src/fortrt_intrinsics.f90) | intrinsic functions for bits and texts, between reals and integers, `mod`, powers of integers |
 | [fortrt_edit](src/fortrt_edit.f90) | numbers as the edit descriptors of a format show them |
 | [fortrt_boxes](src/fortrt_boxes.f90), [fortrt_temporaries](src/fortrt_temporaries.f90) | array descriptors as in `ISO_Fortran_binding.h`, memory for values of expressions |
+| [fortrt_products](src/fortrt_products.f90) | `matmul` for large real matrices, in blocks that the nearest caches hold. Each sum gets its products one after the other |
 | [fortrt_shapes](src/fortrt_shapes.f90) | `reshape`, `transpose`, `spread`, `pack`, `unpack`, `cshift`, `eoshift` for elements of any type |
 | [fortrt_ieee](src/fortrt_ieee.f90) | the procedures of `ieee_exceptions` and `ieee_arithmetic`. Only for programs of ffc |
 | [fortrt_random](src/fortrt_random.f90), [fortrt_clock](src/fortrt_clock.f90), [fortrt_command](src/fortrt_command.f90) | random numbers, time, command line, environment and other programs. Only for programs of ffc |
