@@ -16,8 +16,8 @@ program test_wide_numbers
     call draw(a)
     call draw(b)
     if (mod(i, 3) == 0) b = a*(1 + scale(real(mod(i, 7), r16), -100))      ! differences lose almost all digits
-    if (mod(i, 50) == 0) b = 0
-    if (mod(i, 77) == 0) a = 0
+    if (mod(i, 50) == 0) b = sign(0.0_r16, b)        ! both are 0 in every 350th round
+    if (mod(i, 7) == 0) a = sign(0.0_r16, a)
     call check_arithmetic(a, b)
     call check_bits(a, b, 16, a + b, 'operate: a + b')
     call check_bits(a, b, 17, a - b, 'operate: a - b')
