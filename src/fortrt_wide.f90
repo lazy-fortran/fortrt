@@ -237,6 +237,10 @@ contains
       if (exponent /= infinite .and. exponent /= 0 .and. ior(iand(y_high, without_sign), y_low) == 0) then
         c(1) = x_low                                 ! and 0
         c(2) = x_high
+      else if (ior(iand(x_high, without_sign), x_low) == 0) then     ! y is not larger: 0 + 0
+        c(1) = 0
+        c(2) = iand(x_high, y_high)
+        if (x_high /= y_high) c(2) = merge(top_bit, 0_int64, rounds_down())
       else
         call operate_exactly(o_add + turn, 16, c, b, a)
       end if
