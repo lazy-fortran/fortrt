@@ -6,12 +6,14 @@
 module fortrt_threads
   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_f_pointer
   use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+  use fortrt_clock, only: nanoseconds, steady_time
   use fortrt_stop, only: end_text
   use fortrt_system, only: system_processors
   implicit none
   private
   public :: run_team, thread_number, team_size, team_level, active_level, number_at_level, size_at_level, barrier
   public :: keep_order
+  public :: run_rounds, begin_rounds, begin_turn, end_turn
   public :: begin_loop, next_part, end_loop, begin_iteration, end_iteration, begin_ordered, end_ordered, post, wait_for
   public :: begin_distribute, set_team, is_first_team, enter_task, leave_task, region_key
   public :: begin_single, end_single, offer, offered
@@ -50,7 +52,16 @@ module fortrt_threads
     integer(int8), allocatable :: is_done(:)         !! for depend(sink), by iteration
   end type share_record
 
+  !> One thread alone finds out whether the rounds of do concurrent are worth a team
+  type :: trial_record
+    logical :: is_on = .false.
+    integer(int64) :: since = 0                      !! when it began, in nanoseconds
+    integer(int64) :: start = 0                      !! the first round for the team, 0: the thread has done all of them
+    integer(int64) :: threads = 0                    !! that have enough to do with the rest
+  end type trial_record
+
   type :: team_record
+    type(trial_record) :: trial
     integer :: count = 1, level = 0, active = 0
     procedure(region_code), pointer, nopass :: region => null()
     type(thread_record), pointer :: starter => null()
@@ -222,6 +233,29 @@ contains
     procedure(region_code) :: region
     integer(int64), intent(in) :: threads
     logical, intent(in) :: is_parallel
+    type(trial_record) :: trial
+    call lead_team(region, threads, is_parallel, trial)
+  end subroutine run_team
+
+  !> Calls region for the rounds of do concurrent
+  subroutine run_rounds(region)
+    procedure(region_code) :: region
+    type(thread_record), pointer :: t
+    type(trial_record) :: trial
+    call find_thread(t)
+    if (t%set%threads == 0) call read_settings(t%set)
+    trial%is_on = min(t%set%threads, t%set%limit) > 1 .and. t%team%active < t%set%levels
+    call lead_team(region, 1_int64, .false., trial)
+    if (trial%start == 0) return
+    trial%is_on = .false.
+    call lead_team(region, min(trial%threads, int(t%set%threads, int64)), .true., trial)
+  end subroutine run_rounds
+
+  subroutine lead_team(region, threads, is_parallel, trial)
+    procedure(region_code) :: region
+    integer(int64), intent(in) :: threads
+    logical, intent(in) :: is_parallel
+    type(trial_record), intent(inout) :: trial
     type(thread_record), pointer :: t, own, other
     type(thread_record), target :: inner
     type(team_record), pointer :: team
@@ -266,6 +300,7 @@ contains
     team%active = t%team%active
     if (count > 1) team%active = team%active + 1
     team%region => region
+    team%trial = trial
     team%starter => t
     team%arrived = 0
     do i = 0, share_limit - 1
@@ -300,11 +335,12 @@ contains
       call wait_while(member(i)%p%busy, 1)
     end do
     call keep_order()
+    trial = team%trial
     call lock_word(pool_word)
     team%next_free => free_team
     free_team => team
     call unlock_word(pool_word)
-  end subroutine run_team
+  end subroutine lead_team
 
   subroutine choose_patience(count)                  !! of threads in a team
     integer, intent(in) :: count
@@ -625,8 +661,8 @@ contains
         if (found == 0) then
           share%number = t%shares
           share%left = 0
-          share%next = 0
-          share%ordered = 0
+          share%next = t%team%trial%start
+          share%ordered = t%team%trial%start
           share%posts = 0
           call keep_order()
           share%state = 2
@@ -814,11 +850,76 @@ contains
       t%loop%next = last + 1
       call unlock_word(critical_word)
     else
+      if (t%team%trial%is_on) then
+        call next_trial(t, first, last)
+        return
+      end if
       call fortrt_add_to(address_of_long(t%loop%next), t%chunk, first)
       last = min(first + t%chunk, t%total) - 1
     end if
     if (first >= t%total) last = first - 1
   end subroutine next_part
+
+  !> The next piece of the thread that is alone, or none if other threads shall help with the rest. Pieces grow where no sum needs them
+  subroutine next_trial(t, first, last)
+    type(thread_record), pointer, intent(in) :: t
+    integer(int64), intent(out) :: first, last
+    integer(int64), parameter :: sure = 2000, least = 20000, share_of_thread = 5000          ! ns. A team begins after 2000 to 20000
+    integer(int64) :: part, rest, passed, expected, size
+    first = t%loop%next
+    last = -1
+    rest = t%total - first
+    if (rest <= 0) return
+    part = t%part
+    t%part = part + 1
+    if (part == 0) then
+      t%team%trial%since = nanoseconds(steady_time)
+    else if (iand(part, part - 1) == 0 .or. .not. t%is_ordered) then
+      passed = nanoseconds(steady_time) - t%team%trial%since
+      expected = int(real(passed)*real(rest)/real(first), int64)
+      if (passed > sure .and. expected > least) then
+        t%team%trial%start = first
+        t%team%trial%threads = max(expected/share_of_thread, 2_int64)
+        return
+      end if
+    end if
+    size = t%chunk
+    if (.not. t%is_ordered .and. first > size) size = first
+    last = min(first + size, t%total) - 1
+    t%loop%next = last + 1
+  end subroutine next_trial
+
+  !> The rounds of do concurrent, in pieces that do not depend on the number of threads. So sums are the same with any number. work: about
+  !> the operations in all rounds. is_ordered: there are sums
+  subroutine begin_rounds(total, work, is_ordered)
+    integer(int64), intent(in) :: total, work
+    logical, intent(in) :: is_ordered
+    type(thread_record), pointer :: t
+    integer(int64) :: pieces
+    pieces = min(max(work/5000, 4_int64), 256_int64)
+    call begin_loop(total, loop_dynamic, (max(total, 1_int64) + pieces - 1)/pieces, .false., .false.)
+    call find_thread(t)
+    t%is_ordered = is_ordered
+    if (is_ordered .or. t%team%trial%is_on) return
+    t%kind = loop_guided                             ! a half of an even share of the rest each time, as processors differ in speed
+    t%sharers = 2*t%sharers
+  end subroutine begin_rounds
+
+  subroutine begin_turn(first)                       !! after all pieces before the one that begins with this round
+    integer(int64), intent(in) :: first
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    t%iteration = first
+    call wait_for_turn(t)
+  end subroutine begin_turn
+
+  subroutine end_turn(last)
+    integer(int64), intent(in) :: last
+    type(thread_record), pointer :: t
+    call find_thread(t)
+    t%iteration = last
+    call pass_on(t)
+  end subroutine end_turn
 
   subroutine end_loop()
     type(thread_record), pointer :: t
